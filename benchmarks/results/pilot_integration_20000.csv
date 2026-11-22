@@ -1,0 +1,6 @@
+particle_count,workload,implementation,processes,block_size,theta,G,epsilon,dt,steps,seed,repetitions,median_seconds,standard_deviation_seconds,speedup,parallel_efficiency,pool_initialization_median_seconds,acceleration_calculation_median_seconds,pool_shutdown_median_seconds,tree_build_median_seconds,integration_total_median_seconds
+20000,integration,multiprocessing,1,128,0.5,1.0,0.01,0.00125,1,1729,1,70.75052604099983,,0.9814839150702523,0.9814839150702523,,,,,70.75052604099983
+20000,integration,multiprocessing,2,128,0.5,1.0,0.01,0.00125,1,1729,1,37.42309224999917,,1.8555522570960687,0.9277761285480344,,,,,37.42309224999917
+20000,integration,multiprocessing,4,128,0.5,1.0,0.01,0.00125,1,1729,1,20.30888891700033,,3.4192172489491797,0.8548043122372949,,,,,20.30888891700033
+20000,integration,multiprocessing,8,128,0.5,1.0,0.01,0.00125,1,1729,1,17.392280415999267,,3.99260485865451,0.4990756073318138,,,,,17.392280415999267
+20000,integration,sequential,1,,0.5,1.0,0.01,0.00125,1,1729,1,69.44050329200036,,1.0,,,,,,69.44050329200036

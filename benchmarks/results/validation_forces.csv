@@ -1,0 +1,5 @@
+metric,relative_error,N,seed,theta,G,epsilon,processes,block_size
+barnes_hut_vs_direct,0.00598017107632623,256,1729,0.5,1.0,0.01,4,128
+multiprocessing_vs_direct,0.00598017107632623,256,1729,0.5,1.0,0.01,4,128
+barnes_hut_vs_multiprocessing,0.0,256,1729,0.5,1.0,0.01,4,128
+barnes_hut_multiprocessing_absolute_difference,0.0,256,1729,0.5,1.0,0.01,4,128
