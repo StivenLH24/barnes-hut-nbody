@@ -24,6 +24,7 @@ class ParticleBlock:
     global_count: int
     bounds: tuple
     counts: tuple
+    partition_metrics: tuple = ()
 
 
 def _finite_number(value, name):

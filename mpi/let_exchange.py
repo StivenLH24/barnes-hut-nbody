@@ -131,7 +131,7 @@ def _raise_coordinated_preparation_error(comm, error):
     raise error_type(f"Preparación LET inválida en rango {source} ({error_name}): {message}")
 
 
-def exchange_let_records(comm, records_by_receiver) -> tuple[LETRecord, ...]:
+def exchange_let_records(comm, records_by_receiver, diagnostics=None) -> tuple[LETRecord, ...]:
     """Intercambia los LET de cada destino y devuelve los registros recibidos.
 
     ``records_by_receiver[d]`` es una secuencia determinista de registros para
@@ -145,6 +145,7 @@ def exchange_let_records(comm, records_by_receiver) -> tuple[LETRecord, ...]:
     send_blocks = None
     local_error = None
 
+    pack_started = MPI.Wtime() if diagnostics is not None else None
     try:
         if isinstance(records_by_receiver, (str, bytes)):
             raise TypeError("records_by_receiver debe tener una secuencia por rango destino.")
@@ -163,8 +164,19 @@ def exchange_let_records(comm, records_by_receiver) -> tuple[LETRecord, ...]:
         send_buffer = b"".join(send_blocks)
     except Exception as error:
         local_error = error
+    finally:
+        if diagnostics is not None:
+            diagnostics.phase_seconds["let_pack"] += MPI.Wtime() - pack_started
 
-    _raise_coordinated_preparation_error(comm, local_error)
+    control_started = MPI.Wtime() if diagnostics is not None else None
+    try:
+        _raise_coordinated_preparation_error(comm, local_error)
+    finally:
+        if diagnostics is not None:
+            diagnostics.phase_seconds["mpi_error_coordination"] += MPI.Wtime() - control_started
+
+    if diagnostics is not None:
+        diagnostics.add("bytes_sent", sum(send_byte_counts))
 
     # El intercambio de cantidades usa enteros de 64 bits explícitos; Alltoallv
     # recibe conteos y desplazamientos en bytes al operar sobre MPI.BYTE.
@@ -172,12 +184,17 @@ def exchange_let_records(comm, records_by_receiver) -> tuple[LETRecord, ...]:
     receive_counts = array("q", [0] * process_count)
     if send_counts.itemsize != 8 or receive_counts.itemsize != 8:
         raise RuntimeError("array('q') debe tener elementos de 64 bits para MPI.LONG_LONG.")
+    exchange_started = MPI.Wtime() if diagnostics is not None else None
     comm.Alltoall(
         [send_counts, MPI.LONG_LONG],
         [receive_counts, MPI.LONG_LONG],
     )
+    if diagnostics is not None:
+        diagnostics.phase_seconds["mpi_exchange"] += MPI.Wtime() - exchange_started
+        exchange_started = MPI.Wtime()
 
     receive_error = None
+    buffer_started = MPI.Wtime() if diagnostics is not None else None
     try:
         receive_byte_counts = [count * LET_RECORD_SIZE for count in receive_counts]
         if any(count < 0 or count > _MAX_MPI_COUNT for count in receive_byte_counts):
@@ -202,14 +219,26 @@ def exchange_let_records(comm, records_by_receiver) -> tuple[LETRecord, ...]:
         receive_buffer = bytearray(receive_offset)
     except Exception as error:
         receive_error = error
-    _raise_coordinated_preparation_error(comm, receive_error)
+    finally:
+        if diagnostics is not None:
+            diagnostics.phase_seconds["mpi_buffer_preparation"] += MPI.Wtime() - buffer_started
+    control_started = MPI.Wtime() if diagnostics is not None else None
+    try:
+        _raise_coordinated_preparation_error(comm, receive_error)
+    finally:
+        if diagnostics is not None:
+            diagnostics.phase_seconds["mpi_error_coordination"] += MPI.Wtime() - control_started
 
     comm.Alltoallv(
         [send_buffer, send_byte_counts, send_byte_displacements, MPI.BYTE],
         [receive_buffer, receive_byte_counts, receive_byte_displacements, MPI.BYTE],
     )
+    if diagnostics is not None:
+        diagnostics.phase_seconds["mpi_exchange"] += MPI.Wtime() - exchange_started
+        diagnostics.add("bytes_received", len(receive_buffer))
 
     received = []
+    unpack_started = MPI.Wtime() if diagnostics is not None else None
     try:
         for source in range(process_count):
             start = receive_byte_displacements[source]
@@ -227,5 +256,34 @@ def exchange_let_records(comm, records_by_receiver) -> tuple[LETRecord, ...]:
         local_error = error
     else:
         local_error = None
-    _raise_coordinated_preparation_error(comm, local_error)
+    finally:
+        if diagnostics is not None:
+            diagnostics.phase_seconds["let_reconstruction_validation"] += MPI.Wtime() - unpack_started
+    control_started = MPI.Wtime() if diagnostics is not None else None
+    try:
+        _raise_coordinated_preparation_error(comm, local_error)
+    finally:
+        if diagnostics is not None:
+            diagnostics.phase_seconds["mpi_error_coordination"] += MPI.Wtime() - control_started
+    if diagnostics is not None:
+        diagnostics.set("let_records_sent", sum(send_record_counts))
+        diagnostics.set(
+            "aggregate_records_sent",
+            sum(isinstance(record, AggregateNodeRecord)
+                for destination in records_by_receiver for record in destination),
+        )
+        diagnostics.set(
+            "particle_records_sent",
+            sum(isinstance(record, ParticleRecord)
+                for destination in records_by_receiver for record in destination),
+        )
+        diagnostics.set("let_records_received", len(received))
+        diagnostics.set(
+            "aggregate_records_received",
+            sum(isinstance(record, AggregateNodeRecord) for record in received),
+        )
+        diagnostics.set(
+            "particle_records_received",
+            sum(isinstance(record, ParticleRecord) for record in received),
+        )
     return tuple(received)
