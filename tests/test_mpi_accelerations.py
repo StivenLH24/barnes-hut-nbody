@@ -6,6 +6,8 @@ import unittest
 from mpi4py import MPI
 
 from mpi.accelerations import compute_local_accelerations
+from mpi.diagnostics import MPIDiagnostics
+from mpi.morton_cost import MortonCostConfig
 from mpi.octree import LocalOctree
 from mpi.partition import distribute_particles
 from python.sequential.barnes_hut import compute_accelerations as sequential_barnes_hut
@@ -34,7 +36,8 @@ class MPIAccelerationTests(unittest.TestCase):
         masses = [0.0 if index % 6 == 0 else 0.4 + 0.17 * index for index in range(count)]
         return tuple(positions), tuple(masses)
 
-    def _run_distributed(self, comm, positions, masses, theta, epsilon, G=1.3):
+    def _run_distributed(self, comm, positions, masses, theta, epsilon, G=1.3,
+                         remote_method="tree"):
         rank = comm.Get_rank()
         if rank == 0:
             velocities = tuple((0.0, 0.0, 0.0) for _ in positions)
@@ -42,7 +45,9 @@ class MPIAccelerationTests(unittest.TestCase):
         else:
             block = distribute_particles(comm)
         tree = LocalOctree(block)
-        result = compute_local_accelerations(comm, tree, theta, G=G, epsilon=epsilon)
+        result = compute_local_accelerations(
+            comm, tree, theta, G=G, epsilon=epsilon, remote_method=remote_method
+        )
         gathered = comm.gather((result.indices, result.accelerations), root=0)
 
         if rank != 0:
@@ -121,6 +126,65 @@ class MPIAccelerationTests(unittest.TestCase):
                         "dentro del 3% relativo L2 para estos casos pequeños.",
                     )
 
+    def test_remote_octree_and_flat_reference_match_at_theta_zero(self):
+        comm = MPI.COMM_WORLD
+        positions, masses = self._configuration(3 * comm.Get_size() + 5)
+        tree_result = self._run_distributed(
+            comm, positions, masses, theta=0.0, epsilon=0.035,
+            remote_method="tree",
+        )
+        flat_result = self._run_distributed(
+            comm, positions, masses, theta=0.0, epsilon=0.035,
+            remote_method="flat",
+        )
+        if comm.Get_rank() == 0:
+            self._assert_vectors_close(tree_result, flat_result, places=11)
+            expected = direct_force(positions, masses, G=1.3, epsilon=0.035)
+            self._assert_vectors_close(tree_result, expected, places=11)
+
+    def test_reusable_plan_matches_previous_per_target_remote_walk(self):
+        comm = MPI.COMM_WORLD
+        positions, masses = self._configuration(4 * comm.Get_size() + 7)
+        for theta, epsilon in ((0.0, 0.035), (0.42, 0.027)):
+            with self.subTest(theta=theta, epsilon=epsilon):
+                optimized = self._run_distributed(
+                    comm, positions, masses, theta=theta, epsilon=epsilon,
+                    remote_method="tree",
+                )
+                reference = self._run_distributed(
+                    comm, positions, masses, theta=theta, epsilon=epsilon,
+                    remote_method="tree_reference",
+                )
+                if comm.Get_rank() == 0:
+                    self._assert_vectors_close(optimized, reference, places=12)
+
+    def test_remote_octree_positive_theta_matches_flat_and_sequential(self):
+        comm = MPI.COMM_WORLD
+        positions, masses = self._configuration(3 * comm.Get_size() + 5)
+        theta = 0.35
+        epsilon = 0.04
+        tree_result = self._run_distributed(
+            comm, positions, masses, theta=theta, epsilon=epsilon,
+            remote_method="tree",
+        )
+        flat_result = self._run_distributed(
+            comm, positions, masses, theta=theta, epsilon=epsilon,
+            remote_method="flat",
+        )
+        if comm.Get_rank() == 0:
+            sequential = sequential_barnes_hut(
+                Octree(positions, masses), theta, G=1.3, epsilon=epsilon
+            )
+            tree_error = self._relative_l2_error(tree_result, sequential)
+            flat_error = self._relative_l2_error(flat_result, sequential)
+            # Igual umbral que las pruebas Barnes-Hut MPI existentes para esta
+            # familia de casos; no se amplía para favorecer la jerarquía nueva.
+            self.assertLessEqual(tree_error, 0.03)
+            self.assertLessEqual(flat_error, 0.03)
+            self.assertLessEqual(
+                self._relative_l2_error(tree_result, flat_result), 0.03
+            )
+
     def test_uneven_partition_preserves_global_id_acceleration_pairs(self):
         comm = MPI.COMM_WORLD
         if comm.Get_size() == 1:
@@ -171,6 +235,73 @@ class MPIAccelerationTests(unittest.TestCase):
                     actual[global_id] = acceleration
             expected = direct_force(positions, masses, epsilon=0.025)
             self._assert_vectors_close(actual, expected)
+
+    def test_morton_interval_cost_sampling_is_reproducible_and_numerically_inert(self):
+        comm = MPI.COMM_WORLD
+        count = 5 * comm.Get_size() + 3
+        positions, masses = self._configuration(count)
+        plain = self._run_distributed(
+            comm, positions, masses, theta=0.31, epsilon=0.027, G=1.1
+        )
+
+        def run_instrumented():
+            if comm.Get_rank() == 0:
+                velocities = tuple((0.0, 0.0, 0.0) for _ in positions)
+                block = distribute_particles(comm, positions, velocities, masses)
+            else:
+                block = distribute_particles(comm)
+            tree = LocalOctree(block)
+            diagnostics = MPIDiagnostics(
+                morton_cost_config=MortonCostConfig(
+                    interval_bits=3, samples_per_interval=2
+                )
+            )
+            result = compute_local_accelerations(
+                comm, tree, theta=0.31, G=1.1, epsilon=0.027,
+                diagnostics=diagnostics,
+            )
+            gathered = comm.gather(
+                (result.indices, result.accelerations,
+                 diagnostics.metrics["morton_interval_costs"]),
+                root=0,
+            )
+            if comm.Get_rank() != 0:
+                return None
+            reconstructed = [None] * count
+            for indices, accelerations, _ in gathered:
+                for global_id, acceleration in zip(indices, accelerations):
+                    reconstructed[global_id] = acceleration
+            return tuple(reconstructed), tuple(item[2] for item in gathered)
+
+        first = run_instrumented()
+        second = run_instrumented()
+        if comm.Get_rank() != 0:
+            return
+        first_state, first_costs = first
+        second_state, second_costs = second
+
+        self._assert_vectors_close(first_state, plain, places=12)
+        self._assert_vectors_close(second_state, plain, places=12)
+        self.assertEqual(first_costs, second_costs)
+        self.assertEqual(len(first_costs), comm.Get_size())
+        interval_count = 8
+        for rank_costs in first_costs:
+            self.assertEqual(len(rank_costs), interval_count)
+        for bin_index in range(interval_count):
+            entries = [rank_costs[bin_index] for rank_costs in first_costs]
+            local_particles = sum(item["local_particles"] for item in entries)
+            local_samples = sum(item["local_sampled_targets"] for item in entries)
+            observed = sum(item["local_remote_evaluations_observed"] for item in entries)
+            estimated = sum(item["local_estimated_remote_evaluations"] for item in entries)
+            self.assertEqual(local_particles, entries[0]["global_particles"])
+            self.assertEqual(local_samples, entries[0]["global_sampled_targets"])
+            self.assertEqual(observed, entries[0]["global_remote_evaluations_observed"])
+            if local_samples:
+                expected_estimate = observed / local_samples * local_particles
+                self.assertAlmostEqual(estimated, expected_estimate)
+            else:
+                self.assertEqual(local_particles, 0)
+                self.assertEqual(estimated, 0.0)
 
 
 if __name__ == "__main__":
