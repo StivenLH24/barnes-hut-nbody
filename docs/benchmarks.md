@@ -1,5 +1,14 @@
 # Benchmarks Barnes-Hut
 
+## Herramientas y alcance
+
+| Módulo | Alcance medido | Salida |
+|---|---|---|
+| `benchmarks.runner` | Aceleraciones secuenciales/multiprocessing o integración completa; los alcances internos difieren según la implementación (detallado abajo). | Un CSV indicado por `--output`; se abre en modo escritura, por lo que la ruta debe ser nueva. |
+| `benchmarks.mpi_runner` | Flujo completo de aceleraciones MPI o llamada completa de integración MPI. El tiempo interno excluye iniciar y terminar `mpirun`; incluye distribución y comunicaciones de la carga. | CSV crudo por rango y CSV resumen; las rutas deben ser nuevas y no existentes. |
+| `benchmarks.mpi_diagnostic` | Fases del cálculo MPI de aceleraciones, incluida distribución, LET y recorrido remoto. Instrumentado; no comparar directamente con el runner end-to-end. | CSV crudo y resumen; rechaza sobrescribir archivos. |
+| `benchmarks.mpi_leapfrog_diagnostic` | Fases de cada paso Leapfrog MPI, migración Morton y aceleraciones. Admite `count`, `weighted` y `weighted_regularized`; no es el benchmark end-to-end sin instrumentación. | CSV crudo por rango/paso y resumen; rechaza sobrescribir archivos. |
+
 ## Ejecución
 
 Desde la raíz del repositorio:
@@ -37,3 +46,39 @@ La generación usa `random.Random(seed)`, coordenadas uniformes en `[0, 1)`, vel
 El tiempo de cálculo paralelo incluye el árbol local reconstruido por cada worker en cada evaluación de aceleración. El tiempo de inicialización mide la llamada que crea el pool y los segmentos; el pool puede terminar de iniciar algunos workers al comenzar el primer cálculo, por lo que ese tiempo residual queda en la fase de cálculo. El cierre se informa aparte. El benchmark usa el ejecutor interno estable durante esta etapa para aislar dichas fases y excluye la validación de argumentos de la API pública. Los tiempos de integración sí usan las APIs públicas completas.
 
 No se incluyen warmups independientes ni control de frecuencia/temperatura del equipo. Ejecutar procesos de benchmark puede competir por CPU con otras tareas. No se debe concluir que multiprocessing acelera el caso general a partir de una corrida rápida o de una sola máquina.
+
+## Clasificación de los resultados versionados/locales
+
+Los CSV se conservan en sus ubicaciones actuales: no se trasladan ni se regeneran para documentarlos. La clasificación evita mezclar alcance, instrumentación o parámetros distintos.
+
+| Grupo | Archivos/prefijos reconocibles | Uso e interpretación |
+|---|---|---|
+| Secuencial/multiprocessing representativo | `benchmarks/resultados_{20000,50000,100000,200000}.csv` | Resultados de aceleraciones descritos en `docs/informe_benchmarks_barnes_hut.md`; no son MPI ni integración completa. |
+| Validación numérica | `validation_*.csv` | Casos pequeños (por ejemplo N=256) de fuerza/energía; son evidencia de validación, no rendimiento. |
+| Pilotos MPI end-to-end históricos | `mpi_leapfrog_n20000_p*_raw.csv` y `_summary.csv` | Integraciones MPI con condiciones históricas concretas; no representan la campaña principal completada ni deben mezclarse con diagnósticos instrumentados. |
+| Diagnóstico de aceleraciones MPI | `mpi_diag_p4_flat_*`, `mpi_diag_p4_tree_*`, `let_diag_*` | Mediciones instrumentadas de fases/rutas remotas; sirven para diagnosticar, no para comparar directamente con tiempos end-to-end. |
+| Búsqueda de particionamiento | `search_*`, `final_search_*`, `close_weighted_regularized_*` | Pilotos de N pequeño para comparar modos y candidatos. `weighted_regularized` seleccionó count en los casos registrados cuando fue el candidato geométricamente válido; no atribuirle una mejora ponderada. |
+| Diagnósticos ponderados | `weighted_count_*`, `weighted_weighted_*` | Ejecuciones instrumentadas de distribución/coste con modos count/weighted; experimentales y no equivalentes a benchmarks limpios. |
+
+La disponibilidad de cada archivo es local al checkout. Antes de preparar un commit, inspeccionar `git status` y seleccionar explícitamente los CSV que sean necesarios para reproducibilidad o evidencia. Mantener los pilotos y diagnósticos identificados como tales; no duplicar resultados en otra carpeta ni tratar resultados de distintas semillas, N, P, pasos o instrumentación como una misma serie.
+
+## Comandos MPI
+
+Ejemplo end-to-end para aceleraciones o integración (P lo determina `mpirun`):
+
+```bash
+mpirun -n 4 ./.venv/bin/python -m benchmarks.mpi_runner \
+  --workload integration --sizes 20000 --repetitions 3 --warmups 1 \
+  --seed 1729 --theta 0.5 --epsilon 0.01 --G 1 \
+  --dt 0.01 --steps 100 \
+  --raw-output benchmarks/results/mpi_integration_p4_raw.csv \
+  --summary-output benchmarks/results/mpi_integration_p4_summary.csv
+```
+
+Cambiar `--workload integration` por `accelerations` o `both` según el objetivo. En `both`, los CSV contienen ambos workloads. La generación de condiciones iniciales se realiza en el rango raíz antes del intervalo medido; las validaciones finales quedan fuera del cronómetro. `mpi_runner` usa el modo `count` predeterminado de `integrate()` y no expone actualmente una opción de particionamiento.
+
+Para diagnóstico instrumentado de la distribución y migración, `benchmarks.mpi_leapfrog_diagnostic` acepta `--particles`, `--partition-mode count|weighted|weighted_regularized`, `--repetitions`, `--warmups`, `--seed`, `--theta`, `--epsilon`, `--G`, `--dt`, `--steps`, `--root`, `--raw-output` y `--summary-output`. Los valores geométricos y parámetros Morton opcionales se muestran con `--help`. Estas mediciones incluyen instrumentación y deben analizarse aparte del runner end-to-end.
+
+La herramienta `benchmarks.mpi_diagnostic` mide aceleraciones con `--particles`, `--repetitions`, `--warmups`, `--seed`, `--theta`, `--epsilon`, `--G`, `--root`, `--remote-method flat|tree`, `--raw-output` y `--summary-output`. Todas las herramientas MPI rechazan archivos de salida existentes, así que usar una ruta única para cada ejecución.
+
+En los diagnósticos RemoteOctree, `remote_force_evaluations` cuenta evaluaciones gravitacionales reales de interacciones aceptadas. `remote_force_evaluations_by_owner` distribuye un crédito total de 1 por evaluación entre los `owner_ranks` con masa positiva representados por la interacción; la atribución es igualitaria, no ponderada por masa. Para un agregado compartido el crédito es fraccionario. Por ello, la suma por propietario coincide con el total global salvo redondeo de punto flotante. `remote_shared_aggregate_evaluations_by_owner` aplica la misma atribución fraccionaria, pero solo a los nodos agregados que contienen fuentes de varios rangos. Son créditos de carga estimada, no el número de evaluaciones independientes de partículas de cada rango. Las partículas de masa cero se conservan en el árbol y su cobertura, pero no reciben crédito de evaluación gravitacional.
