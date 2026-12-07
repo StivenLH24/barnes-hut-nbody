@@ -11,6 +11,49 @@ from benchmarks.runner import generate_particles
 MAGIC = "BHIC 1"
 
 
+def load_initial_conditions(path):
+    """Lee un archivo UTF-8 con filas ``x y z vx vy vz mass``.
+
+    Cada fila no vacía debe contener siete números finitos separados por
+    espacios o tabulaciones. La masa puede ser cero y debe ser no negativa.
+    Devuelve ``(positions, velocities, masses)`` en el orden del archivo:
+    dos listas de vectores de tres floats y una lista de masas float.
+
+    Lanza ValueError si el contenido es inválido o no contiene partículas.
+    Los errores de fila indican su número de línea. Propaga OSError si
+    falla la apertura o lectura, incluido FileNotFoundError.
+    """
+    positions = []
+    velocities = []
+    masses = []
+    with Path(path).open(encoding="utf-8") as source:
+        for line_number, line in enumerate(source, start=1):
+            columns = line.split()
+            if not columns:
+                continue
+            if len(columns) != 7:
+                raise ValueError(
+                    f"Línea {line_number}: se esperaban 7 columnas, "
+                    f"se encontraron {len(columns)}."
+                )
+            try:
+                values = [float(column) for column in columns]
+            except ValueError as error:
+                raise ValueError(f"Línea {line_number}: valor no numérico.") from error
+            if not all(math.isfinite(value) for value in values):
+                raise ValueError(f"Línea {line_number}: los valores deben ser finitos.")
+            if values[6] < 0:
+                raise ValueError(f"Línea {line_number}: la masa no puede ser negativa.")
+
+            positions.append(values[:3])
+            velocities.append(values[3:6])
+            masses.append(values[6])
+
+    if not positions:
+        raise ValueError("El archivo no contiene partículas.")
+    return positions, velocities, masses
+
+
 def generate_initial_conditions(particle_count, seed, bounds=((0.0, 1.0),) * 3):
     if isinstance(particle_count, bool) or not isinstance(particle_count, int) or particle_count <= 0:
         raise ValueError("particle_count debe ser un entero positivo.")
