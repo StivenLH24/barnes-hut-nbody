@@ -87,6 +87,19 @@ mpirun -n 4 ./.venv/bin/python -m benchmarks.mpi_runner \
 
 Cambiar `--workload integration` por `accelerations` o `both` según el objetivo. En `both`, los CSV contienen ambos workloads. La generación de condiciones iniciales se realiza en el rango raíz antes del intervalo medido; las validaciones finales quedan fuera del cronómetro. `mpi_runner` usa el modo `count` predeterminado de `integrate()` y no expone actualmente una opción de particionamiento.
 
+El runner principal admite `--input` para ambas cargas. El rango raíz (rank 0 por defecto) lee el archivo una vez antes de medir. Mantiene el estado original para que cada warmup y repetición redistribuya las mismas partículas por Morton. Los demás rangos reciben sus bloques por `scatter`. La distribución conserva su lugar dentro del intervalo medido. Para aceleraciones con archivo se coordina también cualquier error de construcción local antes de entrar al intercambio LET.
+
+```bash
+mpirun -n 2 python3 -B -m benchmarks.mpi_runner \
+  --input data/demo/initial_conditions.txt --workload both \
+  --theta 0 --epsilon 0.1 --dt 0.01 --steps 2 --warmups 1 --repetitions 2 \
+  --raw-output /tmp/bh-mpi-external-raw.csv --summary-output /tmp/bh-mpi-external-summary.csv
+```
+
+`--sizes` es opcional con un archivo y admite un único N coincidente. `--seed` se reserva para generación interna. Ambos CSV registran el N real y añaden `input_source` e `input_path` al final. El campo `seed` queda vacío para `file`. Con `--sequential-csv`, una referencia externa debe corresponder a la misma ruta y a los mismos parámetros. Conserva el archivo original para reproducir la comparación.
+
+Las pruebas focalizadas del runner pueden ejecutarse con `mpirun -n 1 python3 -B -m unittest tests.test_mpi_benchmarks -v` y con `-n 2`. Con `-n 3`, el caso externo de dos partículas comprueba además la ejecución con un rank vacío. Los ejecutores diagnósticos conservan sus interfaces orientadas a medir fases.
+
 Para diagnóstico instrumentado de la distribución y migración, `benchmarks.mpi_leapfrog_diagnostic` acepta `--particles`, `--partition-mode count|weighted|weighted_regularized`, `--repetitions`, `--warmups`, `--seed`, `--theta`, `--epsilon`, `--G`, `--dt`, `--steps`, `--root`, `--raw-output` y `--summary-output`. Los valores geométricos y parámetros Morton opcionales se muestran con `--help`. Estas mediciones incluyen instrumentación y deben analizarse aparte del runner end-to-end.
 
 La herramienta `benchmarks.mpi_diagnostic` mide aceleraciones con `--particles`, `--repetitions`, `--warmups`, `--seed`, `--theta`, `--epsilon`, `--G`, `--root`, `--remote-method flat|tree`, `--raw-output` y `--summary-output`. Todas las herramientas MPI rechazan archivos de salida existentes, así que usar una ruta única para cada ejecución.

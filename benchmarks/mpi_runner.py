@@ -2,13 +2,13 @@
 
 Ejecutar con ``mpirun`` desde la raíz del repositorio. El cronómetro empieza
 después de una barrera y excluye el lanzamiento/cierre de procesos por mpirun.
-La generación seeded se hace solo en root y antes del intervalo medido.
+La generación o lectura se hace solo en root y antes del intervalo medido.
 """
 
 import argparse
 import csv
 import ctypes
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import math
 import os
@@ -25,6 +25,7 @@ from mpi.accelerations import compute_local_accelerations
 from mpi.leapfrog import integrate as mpi_integrate
 from mpi.octree import LocalOctree
 from mpi.partition import distribute_particles
+from python.sequential.initial_conditions import load_initial_conditions
 
 
 DEFAULT_SIZES = (20_000, 50_000, 100_000, 200_000)
@@ -35,7 +36,7 @@ RAW_FIELDS = (
     "theta", "epsilon", "G", "seed", "dt", "steps", "python_version",
     "mpi_version", "os", "timestamp_utc", "cpu_architecture",
     "processor_identifier", "physical_cores", "logical_cores",
-    "total_memory_bytes",
+    "total_memory_bytes", "input_source", "input_path",
 )
 SUMMARY_FIELDS = (
     "workload", "N", "processes", "warmups", "repetitions",
@@ -43,7 +44,7 @@ SUMMARY_FIELDS = (
     "speedup", "parallel_efficiency", "theta", "epsilon", "G", "seed",
     "dt", "steps", "python_version", "mpi_version", "os", "timestamp_utc",
     "cpu_architecture", "processor_identifier", "physical_cores",
-    "logical_cores", "total_memory_bytes",
+    "logical_cores", "total_memory_bytes", "input_source", "input_path",
 )
 
 
@@ -51,7 +52,7 @@ SUMMARY_FIELDS = (
 class MPIBenchmarkConfig:
     """Parámetros de una ejecución; P procede del comunicador MPI real."""
 
-    sizes: tuple = DEFAULT_SIZES
+    sizes: tuple = None
     workloads: tuple = DEFAULT_WORKLOADS
     repetitions: int = 5
     warmups: int = 1
@@ -62,14 +63,22 @@ class MPIBenchmarkConfig:
     dt: float = 0.01
     steps: int = 100
     root: int = 0
+    input_path: Path = None
+
+    def __post_init__(self):
+        if self.sizes is None and self.input_path is None:
+            object.__setattr__(self, "sizes", DEFAULT_SIZES)
 
     def validated(self, process_count):
-        if not self.sizes or any(
+        sizes = () if self.sizes is None else self.sizes
+        if (self.sizes is not None and not sizes) or any(
             isinstance(size, bool) or not isinstance(size, int) or size <= 0
-            for size in self.sizes
+            for size in sizes
         ):
             raise ValueError("sizes debe contener enteros positivos.")
-        if len(set(self.sizes)) != len(self.sizes):
+        if self.input_path is not None and len(sizes) > 1:
+            raise ValueError("--input admite un único tamaño explícito en --sizes.")
+        if len(set(sizes)) != len(sizes):
             raise ValueError("sizes no puede contener duplicados.")
         if not self.workloads or any(
             workload not in ("accelerations", "integration")
@@ -112,7 +121,18 @@ def _sync_error(comm, error, context):
 def _config_signature(config):
     return (config.sizes, config.workloads, config.repetitions, config.warmups,
             config.seed, config.G, config.theta, config.epsilon, config.dt,
-            config.steps, config.root)
+            config.steps, config.root, config.input_path)
+
+
+def _reference_source_matches(row, config):
+    if config.input_path is None:
+        return (row.get("input_source") in (None, "", "generated")
+                and row.get("seed") not in (None, "")
+                and int(row["seed"]) == config.seed)
+    return (row.get("input_source") == "file"
+            and row.get("seed") == ""
+            and bool(row.get("input_path"))
+            and Path(row["input_path"]).resolve() == Path(config.input_path).resolve())
 
 
 def _load_sequential_reference(path, config):
@@ -132,7 +152,7 @@ def _load_sequential_reference(path, config):
                               and row.get("workload") == workload
                               and int(row["particle_count"]) == size]
                 candidates = [row for row in candidates
-                              if int(row["seed"]) == config.seed
+                              if _reference_source_matches(row, config)
                               and float(row["theta"]) == config.theta
                               and float(row["epsilon"]) == config.epsilon
                               and float(row["G"]) == config.G
@@ -182,7 +202,17 @@ def _run_accelerations(comm, positions, velocities, masses, config):
     local_block = distribute_particles(
         comm, positions, velocities, masses, root=config.root
     )
-    tree = LocalOctree(local_block)
+    if config.input_path is None:
+        tree = LocalOctree(local_block)
+    else:
+        # External masses and bounds can fail octree construction on one rank.
+        error = None
+        tree = None
+        try:
+            tree = LocalOctree(local_block)
+        except Exception as caught:
+            error = caught
+        _sync_error(comm, error, "construcción inicial del octree local")
     result = compute_local_accelerations(
         comm, tree, config.theta, G=config.G, epsilon=config.epsilon
     )
@@ -350,6 +380,25 @@ def run_mpi_benchmarks(comm, config, sequential_reference_csv=None):
     if any(signature != signatures[0] for signature in signatures):
         raise ValueError("Todos los rangos deben usar la misma configuración MPI.")
 
+    external_state = None
+    if config.input_path is not None:
+        file_count = None
+        error = None
+        if rank == config.root:
+            try:
+                external_state = load_initial_conditions(config.input_path)
+                file_count = len(external_state[0])
+                if config.sizes is not None and config.sizes[0] != file_count:
+                    raise ValueError(
+                        f"--sizes indica {config.sizes[0]}, pero --input contiene "
+                        f"{file_count} partículas."
+                    )
+            except Exception as caught:
+                error = ValueError(f"No se pudo cargar --input {config.input_path}: {caught}")
+        _sync_error(comm, error, "carga de condiciones iniciales")
+        file_count = comm.bcast(file_count, root=config.root)
+        config = replace(config, sizes=(file_count,))
+
     reference = None
     reference_error = None
     if rank == config.root and sequential_reference_csv is not None:
@@ -371,19 +420,25 @@ def run_mpi_benchmarks(comm, config, sequential_reference_csv=None):
     metadata = _metadata(
         comm, config, timestamp
     )
+    metadata.update({
+        "input_source": "generated" if config.input_path is None else "file",
+        "input_path": "" if config.input_path is None else str(config.input_path),
+    })
+    seed = config.seed if config.input_path is None else ""
 
     raw_rows = []
     summaries = []
     for size in config.sizes:
-        generation_error = None
-        input_state = None
-        if rank == config.root:
-            try:
-                input_state = generate_particles(size, config.seed)
-            except Exception as caught:
-                generation_error = caught
-        _sync_error(comm, generation_error, f"generación de N={size}")
-        positions, velocities, masses = input_state if rank == config.root else (None, None, None)
+        input_state = external_state
+        if config.input_path is None:
+            generation_error = None
+            if rank == config.root:
+                try:
+                    input_state = generate_particles(size, config.seed)
+                except Exception as caught:
+                    generation_error = caught
+            _sync_error(comm, generation_error, f"generación de N={size}")
+        positions, velocities, masses = input_state if input_state is not None else (None, None, None)
 
         for workload in config.workloads:
             operation = _run_accelerations if workload == "accelerations" else _run_integration
@@ -436,7 +491,7 @@ def run_mpi_benchmarks(comm, config, sequential_reference_csv=None):
                                 "theta": config.theta,
                                 "epsilon": config.epsilon,
                                 "G": config.G,
-                                "seed": config.seed,
+                                "seed": seed,
                                 "dt": config.dt if workload == "integration" else "",
                                 "steps": config.steps if workload == "integration" else "",
                                 **metadata,
@@ -462,7 +517,7 @@ def run_mpi_benchmarks(comm, config, sequential_reference_csv=None):
                     "theta": config.theta,
                     "epsilon": config.epsilon,
                     "G": config.G,
-                    "seed": config.seed,
+                    "seed": seed,
                     "dt": config.dt if workload == "integration" else "",
                     "steps": config.steps if workload == "integration" else "",
                     **metadata,
@@ -470,16 +525,21 @@ def run_mpi_benchmarks(comm, config, sequential_reference_csv=None):
     return (raw_rows, summaries) if rank == config.root else None
 
 
-def write_results(result, raw_path, summary_path):
-    """Escribe dos CSV nuevos: tiempos por rango/repetición y resumen."""
-    if result is None:
-        raise ValueError("Solo el rango raíz puede escribir resultados MPI.")
-    raw_rows, summaries = result
+def _output_paths(raw_path, summary_path):
     outputs = (Path(raw_path), Path(summary_path))
     if outputs[0].resolve() == outputs[1].resolve():
         raise ValueError("Los CSV crudo y resumen deben usar rutas distintas.")
     if any(output.exists() for output in outputs):
         raise FileExistsError("Los archivos de salida ya existen; no se sobrescriben.")
+    return outputs
+
+
+def write_results(result, raw_path, summary_path):
+    """Escribe dos CSV nuevos: tiempos por rango/repetición y resumen."""
+    if result is None:
+        raise ValueError("Solo el rango raíz puede escribir resultados MPI.")
+    raw_rows, summaries = result
+    outputs = _output_paths(raw_path, summary_path)
     for output, fields, rows in ((outputs[0], RAW_FIELDS, raw_rows),
                                  (outputs[1], SUMMARY_FIELDS, summaries)):
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -493,10 +553,11 @@ def write_results(result, raw_path, summary_path):
 def _parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workload", choices=("accelerations", "integration", "both"), default="both")
-    parser.add_argument("--sizes", nargs="+", type=int, default=DEFAULT_SIZES)
+    parser.add_argument("--sizes", nargs="+", type=int, help="Tamaños generados o N esperado con --input.")
+    parser.add_argument("--input", type=Path, help="Archivo de partículas de siete columnas.")
     parser.add_argument("--repetitions", type=int, default=5)
     parser.add_argument("--warmups", type=int, default=1)
-    parser.add_argument("--seed", type=int, default=1729)
+    parser.add_argument("--seed", type=int, help="Semilla de generación (por defecto: 1729).")
     parser.add_argument("--theta", type=float, default=0.5)
     parser.add_argument("--epsilon", type=float, default=0.01)
     parser.add_argument("--G", type=float, default=1.0)
@@ -507,29 +568,53 @@ def _parse_args(argv=None):
     parser.add_argument("--raw-output", required=True)
     parser.add_argument("--summary-output", required=True)
     args = parser.parse_args(argv)
+    if args.input is not None and args.seed is not None:
+        parser.error("--seed solo se usa para generación interna.")
     workloads = ("accelerations", "integration") if args.workload == "both" else (args.workload,)
     return MPIBenchmarkConfig(
-        sizes=tuple(args.sizes), workloads=workloads,
-        repetitions=args.repetitions, warmups=args.warmups, seed=args.seed,
+        sizes=tuple(args.sizes) if args.sizes is not None else None, workloads=workloads,
+        repetitions=args.repetitions, warmups=args.warmups,
+        seed=1729 if args.seed is None else args.seed,
         G=args.G, theta=args.theta, epsilon=args.epsilon, dt=args.dt,
-        steps=args.steps, root=args.root,
+        steps=args.steps, root=args.root, input_path=args.input,
     ), args
 
 
 def main(argv=None):
-    config, args = _parse_args(argv)
+    comm = MPI.COMM_WORLD
+    rank = comm.Get_rank()
+    parsed = None
+    exit_code = None
+    if rank == 0:
+        try:
+            parsed = _parse_args(argv)
+        except SystemExit as error:
+            exit_code = error.code
+    parsed, exit_code = comm.bcast((parsed, exit_code), root=0)
+    if exit_code is not None:
+        raise SystemExit(exit_code)
+    config, args = parsed
     try:
-        result = run_mpi_benchmarks(
-            MPI.COMM_WORLD, config, sequential_reference_csv=args.sequential_csv
-        )
-        if MPI.COMM_WORLD.Get_rank() == config.root:
-            raw_path, summary_path = write_results(
-                result, args.raw_output, args.summary_output
-            )
+        error = None
+        if rank == config.root:
+            try:
+                _output_paths(args.raw_output, args.summary_output)
+            except (OSError, ValueError, RuntimeError) as caught:
+                error = caught
+        _sync_error(comm, error, "validación de salidas")
+        result = run_mpi_benchmarks(comm, config, sequential_reference_csv=args.sequential_csv)
+        error = None
+        if rank == config.root:
+            try:
+                raw_path, summary_path = write_results(result, args.raw_output, args.summary_output)
+            except (OSError, ValueError, RuntimeError) as caught:
+                error = caught
+        _sync_error(comm, error, "escritura de resultados")
+        if rank == config.root:
             print(f"CSV crudo MPI: {raw_path}")
             print(f"Resumen MPI: {summary_path}")
-    except (OSError, TypeError, ValueError, RuntimeError) as error:
-        if MPI.COMM_WORLD.Get_rank() == config.root:
+    except (OSError, TypeError, ValueError, RuntimeError, OverflowError) as error:
+        if rank == 0:
             print(f"Benchmark MPI falló: {error}", file=sys.stderr)
         raise SystemExit(1) from error
 
