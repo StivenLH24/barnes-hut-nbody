@@ -1,13 +1,25 @@
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE
+#else
+#define _GNU_SOURCE
+#endif
+#define _POSIX_C_SOURCE 200809L
+
 #include "initial_conditions.h"
 
 #include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
+#include <locale.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
+#if defined(__APPLE__)
+#include <xlocale.h>
+#endif
 
 #define BH_INPUT_LINE_CAPACITY 512U
 
@@ -225,6 +237,167 @@ cleanup:
     }
     return status;
 #undef READ_REQUIRED_LINE
+}
+
+static int bh_decimal_digit(char character)
+{
+    return character >= '0' && character <= '9';
+}
+
+static int bh_parse_decimal_field(char **cursor, locale_t numeric_locale, double *value)
+{
+    char *start = *cursor;
+    char *read;
+    char *write;
+    char *end;
+    char separator;
+
+    while (isspace((unsigned char)*start) != 0) {
+        ++start;
+    }
+    write = start;
+    /* Match Python's ASCII decimal syntax, including digit separators. */
+    for (read = start; *read != '\0' && isspace((unsigned char)*read) == 0; ++read) {
+        if (*read == '_' && read > start &&
+            bh_decimal_digit(read[-1]) && bh_decimal_digit(read[1])) {
+            continue;
+        }
+        if (strchr("0123456789.eE+-", (unsigned char)*read) == NULL) {
+            return 0;
+        }
+        *write++ = *read;
+    }
+    separator = *write;
+    *write = '\0';
+    *value = strtod_l(start, &end, numeric_locale);
+    if (end == start || *end != '\0' || !isfinite(*value)) {
+        return 0;
+    }
+    *write = separator;
+    *cursor = read;
+    return 1;
+}
+
+BHInputStatus bh_initial_conditions_load_seven_columns(
+    const char *path,
+    BHParticle **particles,
+    size_t *count,
+    size_t *error_line
+)
+{
+    FILE *file;
+    locale_t numeric_locale;
+    char *line = NULL;
+    size_t line_capacity = 0U;
+    size_t line_number = 0U;
+    BHParticle *parsed = NULL;
+    size_t length = 0U;
+    size_t capacity = 0U;
+    const size_t max_capacity = SIZE_MAX / sizeof(*parsed);
+    BHInputStatus status = BH_INPUT_OK;
+
+    if (path == NULL || particles == NULL || count == NULL || count == error_line) {
+        return BH_INPUT_INVALID_ARGUMENT;
+    }
+    if (error_line != NULL) {
+        *error_line = 0U;
+    }
+    file = fopen(path, "r");
+    if (file == NULL) {
+        return BH_INPUT_IO_ERROR;
+    }
+    numeric_locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+    if (numeric_locale == (locale_t)0) {
+        (void)fclose(file);
+        return BH_INPUT_ALLOCATION_FAILURE;
+    }
+
+    for (;;) {
+        ssize_t bytes;
+        char *cursor;
+        BHParticle particle = {0};
+        double *fields[] = {
+            &particle.position[0], &particle.position[1], &particle.position[2],
+            &particle.velocity[0], &particle.velocity[1], &particle.velocity[2],
+            &particle.mass
+        };
+        size_t field;
+
+        errno = 0;
+        bytes = getline(&line, &line_capacity, file);
+        if (bytes < 0) {
+            if (errno == ENOMEM) {
+                status = BH_INPUT_ALLOCATION_FAILURE;
+            } else if (ferror(file) != 0 || feof(file) == 0) {
+                status = BH_INPUT_IO_ERROR;
+            } else if (length == 0U) {
+                status = BH_INPUT_FORMAT_ERROR;
+            }
+            break;
+        }
+        if (ferror(file) != 0) {
+            status = BH_INPUT_IO_ERROR;
+            break;
+        }
+        ++line_number;
+        cursor = line;
+        if (memchr(line, '\0', (size_t)bytes) != NULL) {
+            field = 0U;
+        } else {
+            if (bh_only_space(line)) {
+                continue;
+            }
+            for (field = 0U; field < 7U; ++field) {
+                if (!bh_parse_decimal_field(&cursor, numeric_locale, fields[field])) {
+                    break;
+                }
+            }
+        }
+        if (field != 7U || !bh_only_space(cursor) || particle.mass < 0.0) {
+            if (error_line != NULL) {
+                *error_line = line_number;
+            }
+            status = BH_INPUT_FORMAT_ERROR;
+            break;
+        }
+        if (length == capacity) {
+            size_t next_capacity;
+            BHParticle *grown;
+            if (capacity == max_capacity) {
+                status = BH_INPUT_ALLOCATION_FAILURE;
+                break;
+            }
+            if (capacity == 0U) {
+                next_capacity = max_capacity < 8U ? max_capacity : 8U;
+            } else if (capacity > max_capacity / 2U) {
+                next_capacity = max_capacity;
+            } else {
+                next_capacity = capacity * 2U;
+            }
+            grown = realloc(parsed, next_capacity * sizeof(*parsed));
+            if (grown == NULL) {
+                status = BH_INPUT_ALLOCATION_FAILURE;
+                break;
+            }
+            parsed = grown;
+            capacity = next_capacity;
+        }
+        particle.original_id = (uint64_t)length;
+        parsed[length++] = particle;
+    }
+
+    free(line);
+    freelocale(numeric_locale);
+    if (fclose(file) != 0 && status == BH_INPUT_OK) {
+        status = BH_INPUT_IO_ERROR;
+    }
+    if (status == BH_INPUT_OK) {
+        *particles = parsed;
+        *count = length;
+    } else {
+        free(parsed);
+    }
+    return status;
 }
 
 void bh_initial_conditions_destroy(BHInitialConditions *conditions)
