@@ -51,13 +51,31 @@ Compilar:
 make -C c ../build/bh_benchmark
 ```
 
-Ejecutar las dos variantes sobre copias del mismo estado:
+Ejecutar ambas variantes con el archivo de siete columnas del proyecto:
 
 ```bash
-OMP_NUM_THREADS=4 OMP_DYNAMIC=FALSE ./build/bh_benchmark \
-  --input /tmp/bh_initial.bhic --n 1000 --csv /tmp/bh_measurements.csv \
+./build/bh_benchmark \
+  --input data/demo/initial_conditions.txt --csv /tmp/bh-external.csv \
+  --dt 0.01 --steps 2 --theta 0 --epsilon 0.1 \
+  --threads 2 --schedule guided --repetitions 2 --variant both
+```
+
+El prefijo `BHIC` al comienzo del archivo selecciona el lector BHIC 1, que
+valida la versión y el resto del contenido. Las demás entradas se pasan al
+lector de siete columnas. La extensión del archivo es indiferente y un
+error de BHIC 1 se informa directamente. Se infiere N de la entrada en ambos
+formatos. Si se indica `--n`, debe coincidir con el N cargado.
+
+El comando histórico con BHIC 1 sigue siendo válido. Para una comprobación
+pequeña desde la raíz del repositorio:
+
+```bash
+python3 -B -m python.sequential.initial_conditions \
+  --n 2 --seed 1729 --output /tmp/bh_initial_small.bhic
+./build/bh_benchmark \
+  --input /tmp/bh_initial_small.bhic --n 2 --csv /tmp/bh_measurements_small.csv \
   --dt 0.01 --steps 2 --theta 0.5 --epsilon 0.01 --G 1 \
-  --threads 4 --schedule guided --repetitions 3 --variant both
+  --threads 2 --schedule guided --repetitions 1 --variant both
 ```
 
 `--variant` acepta `both`, `sequential` u `openmp`; `--schedule` acepta
@@ -74,9 +92,18 @@ directamente la llamada completa, incluyendo reconstrucciones y asignaciones;
 no se obtiene sumando las fases. Energía inicial/final se calcula fuera de ese
 intervalo y `energy_seconds` suma ambos cálculos.
 
-El archivo CSV se crea en modo escritura y reemplaza el destino si ya existe;
-use una ruta nueva para preservar mediciones anteriores. La energía potencial
-usa el cálculo directo de la API actual, por lo que su coste puede ser alto
-para N grande, aunque queda fuera del tiempo principal de integración. Esta
-etapa solo valida funcionalidad con casos pequeños; no contiene campañas de
-rendimiento.
+Las columnas nuevas `input_source` e `input_path` se añaden al final. Para
+siete columnas, el origen es `file`, la semilla queda vacía y los límites
+registrados se calculan a partir de las posiciones cargadas. Para BHIC 1,
+el origen es `bhic1` y se conservan la semilla y los límites del encabezado.
+`input_path` registra la misma ruta que la columna histórica `input_file`.
+La entrada de siete columnas exige un CSV nuevo. BHIC 1 conserva la apertura
+histórica en modo escritura, por lo que conviene usar una ruta nueva.
+
+El archivo se carga antes de medir y cada variante y repetición copia el
+estado original antes de cronometrar Leapfrog. El ejecutable mide aceleraciones
+como subfase y ejecuta Leapfrog. El CSV permite comparar energías, pero no
+exporta el estado final por partícula. Las pruebas del runner usan dos
+partículas, uno o dos hilos y dos pasos con `theta=0` para comparar las energías
+con una integración de fuerza directa. La energía potencial usa el cálculo
+directo y su coste queda fuera del tiempo principal de integración.

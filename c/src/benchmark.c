@@ -35,7 +35,8 @@ typedef struct {
 static void bh_usage(const char *program)
 {
     (void)fprintf(stderr,
-        "Usage: %s --input FILE --csv FILE --n N [options]\n"
+        "Usage: %s --input FILE --csv FILE [--n N] [options]\n"
+        "  FILE contains BHIC 1 or seven columns: x y z vx vy vz mass\n"
         "  --dt X --steps N --theta X --epsilon X --G X\n"
         "  --threads N --schedule static|dynamic|guided\n"
         "  --repetitions N --variant both|sequential|openmp\n",
@@ -153,9 +154,68 @@ static int bh_parse_options(int argc, char **argv, BHBenchmarkOptions *options)
         }
     }
     return options->input_path != NULL && options->csv_path != NULL &&
-           options->expected_count > 0U && options->config.dt > 0.0 &&
+           options->config.dt > 0.0 &&
            options->config.theta >= 0.0 && options->config.epsilon > 0.0 &&
            options->config.G > 0.0 && options->config.steps >= 0;
+}
+
+static int bh_load_benchmark_input(
+    const BHBenchmarkOptions *options, BHInitialConditions *initial, int *is_bhic
+)
+{
+    const char *path = options->input_path;
+    char prefix[4];
+    size_t bytes;
+    size_t error_line = 0U;
+    int read_failed;
+    BHInputStatus status;
+    FILE *input = fopen(path, "rb");
+
+    if (input == NULL) {
+        (void)fprintf(stderr, "Cannot open input %s: %s\n", path, strerror(errno));
+        return 0;
+    }
+    bytes = fread(prefix, 1U, sizeof(prefix), input);
+    read_failed = ferror(input);
+    if (fclose(input) != 0 || read_failed != 0) {
+        (void)fprintf(stderr, "Cannot read input %s\n", path);
+        return 0;
+    }
+
+    /* Reserve the BHIC header prefix even if its version or body is invalid. */
+    *is_bhic = bytes == sizeof(prefix) && memcmp(prefix, "BHIC", sizeof(prefix)) == 0;
+    status = *is_bhic
+        ? bh_initial_conditions_load(path, 0U, initial)
+        : bh_initial_conditions_load_seven_columns(
+              path, &initial->particles, &initial->count, &error_line);
+    if (status != BH_INPUT_OK) {
+        const char *message = bh_input_status_string(status);
+        if (error_line != 0U) {
+            (void)fprintf(stderr, "Input error in %s, line %zu: %s\n",
+                          path, error_line, message);
+        } else if (!*is_bhic && status == BH_INPUT_FORMAT_ERROR) {
+            (void)fprintf(stderr, "Input error in %s: no particles found\n", path);
+        } else {
+            (void)fprintf(stderr, "Input error in %s (%s): %s\n",
+                          path, *is_bhic ? "BHIC 1" : "seven columns", message);
+        }
+        return 0;
+    }
+    if (options->expected_count != 0U && options->expected_count != initial->count) {
+        (void)fprintf(stderr, "Input error: --n specifies %zu, but %s contains %zu particles\n",
+                      options->expected_count, path, initial->count);
+        return 0;
+    }
+    if (!*is_bhic) {
+        const BHStatus bounds_status =
+            bh_compute_spatial_bounds(initial->particles, initial->count, &initial->bounds);
+        if (bounds_status != BH_STATUS_OK) {
+            (void)fprintf(stderr, "Input bounds error in %s: %s\n",
+                          path, bh_status_string(bounds_status));
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static void bh_csv_string(FILE *file, const char *value)
@@ -262,6 +322,7 @@ static void bh_write_row(
     FILE *csv,
     const BHInitialConditions *initial,
     const BHBenchmarkOptions *options,
+    int is_bhic,
     const char *variant,
     size_t repetition,
     int effective_threads,
@@ -279,7 +340,11 @@ static void bh_write_row(
     const double drift = initial_energy->total == 0.0
         ? NAN : fabs(final_energy->total - initial_energy->total) /
                 fabs(initial_energy->total);
-    (void)fprintf(csv, "%zu,%" PRId64 ",", initial->count, initial->seed);
+    (void)fprintf(csv, "%zu,", initial->count);
+    if (is_bhic) {
+        (void)fprintf(csv, "%" PRId64, initial->seed);
+    }
+    (void)fputc(',', csv);
     bh_csv_string(csv, options->input_path);
     (void)fprintf(csv,
         ",%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%" PRId64
@@ -300,6 +365,8 @@ static void bh_write_row(
     bh_csv_string(csv, __VERSION__);
     (void)fputc(',', csv);
     bh_csv_string(csv, BH_BENCHMARK_BUILD_FLAGS);
+    (void)fprintf(csv, ",%s,", is_bhic ? "bhic1" : "file");
+    bh_csv_string(csv, options->input_path);
     (void)fputc('\n', csv);
 }
 
@@ -307,6 +374,7 @@ static int bh_run_variant(
     FILE *csv,
     const BHInitialConditions *initial,
     const BHBenchmarkOptions *options,
+    int is_bhic,
     int parallel,
     size_t repetition
 )
@@ -362,7 +430,7 @@ static int bh_run_variant(
     energy_seconds += omp_get_wtime() - started;
     if (status != BH_STATUS_OK) goto failed;
 
-    bh_write_row(csv, initial, options, variant, repetition, effective_threads,
+    bh_write_row(csv, initial, options, is_bhic, variant, repetition, effective_threads,
         morton_seconds, octree_seconds, acceleration_seconds, integration_seconds,
         energy_seconds, &initial_energy, &final_energy, status, exit_code);
     free(work);
@@ -370,7 +438,9 @@ static int bh_run_variant(
 
 failed:
     exit_code = 1;
-    bh_write_row(csv, initial, options, variant, repetition, effective_threads,
+    (void)fprintf(stderr, "%s repetition %zu failed: %s\n",
+                  variant, repetition, bh_status_string(status));
+    bh_write_row(csv, initial, options, is_bhic, variant, repetition, effective_threads,
         morton_seconds, octree_seconds, acceleration_seconds, integration_seconds,
         energy_seconds, &initial_energy, &final_energy, status, exit_code);
     free(work);
@@ -381,7 +451,7 @@ int main(int argc, char **argv)
 {
     BHBenchmarkOptions options;
     BHInitialConditions initial = {0};
-    BHInputStatus input_status;
+    int is_bhic;
     FILE *csv;
     size_t repetition_index;
     int failed = 0;
@@ -391,17 +461,16 @@ int main(int argc, char **argv)
         return 2;
     }
     (void)setlocale(LC_NUMERIC, "C");
-    input_status = bh_initial_conditions_load(
-        options.input_path, options.expected_count, &initial);
-    if (input_status != BH_INPUT_OK) {
-        (void)fprintf(stderr, "Input error: %s\n", bh_input_status_string(input_status));
+    if (!bh_load_benchmark_input(&options, &initial, &is_bhic)) {
+        bh_initial_conditions_destroy(&initial);
         return 2;
     }
     (void)omp_set_dynamic(0);
     omp_set_num_threads(options.threads);
-    csv = fopen(options.csv_path, "w");
+    csv = fopen(options.csv_path, is_bhic ? "w" : "wx");
     if (csv == NULL) {
-        (void)fprintf(stderr, "Cannot open CSV output: %s\n", options.csv_path);
+        (void)fprintf(stderr, "Cannot open CSV output %s: %s\n",
+                      options.csv_path, strerror(errno));
         bh_initial_conditions_destroy(&initial);
         return 2;
     }
@@ -411,16 +480,16 @@ int main(int argc, char **argv)
         "octree_seconds,acceleration_seconds,"
         "integration_seconds,energy_seconds,kinetic_initial,potential_initial,"
         "total_initial,kinetic_final,potential_final,total_final,relative_energy_drift,"
-        "status_code,exit_code,compiler,build_flags\n");
+        "status_code,exit_code,compiler,build_flags,input_source,input_path\n");
     for (repetition_index = 0U; repetition_index < options.repetitions;
          ++repetition_index) {
         const size_t repetition = repetition_index + 1U;
         if (options.variant != BH_VARIANT_OPENMP &&
-            bh_run_variant(csv, &initial, &options, 0, repetition) != 0) {
+            bh_run_variant(csv, &initial, &options, is_bhic, 0, repetition) != 0) {
             failed = 1;
         }
         if (options.variant != BH_VARIANT_SEQUENTIAL &&
-            bh_run_variant(csv, &initial, &options, 1, repetition) != 0) {
+            bh_run_variant(csv, &initial, &options, is_bhic, 1, repetition) != 0) {
             failed = 1;
         }
     }

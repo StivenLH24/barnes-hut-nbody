@@ -5,10 +5,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from benchmarks.validation import calculate_energy
 from python.sequential.initial_conditions import (
     generate_initial_conditions,
     write_initial_conditions,
 )
+from python.sequential.leapfrog import integrate
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,9 +29,9 @@ class CInitialConditionsAndRunnerTests(unittest.TestCase):
         self.assertEqual(len(state["positions"]), 7)
 
     def test_export_and_runner_load_same_initial_state_for_both_variants(self):
-        self.assertTrue(RUNNER.exists(), "Build the C runner with make -C c test first.")
+        self.assertTrue(RUNNER.exists(), "Run make -C c ../build/bh_benchmark first.")
         with tempfile.TemporaryDirectory() as directory:
-            initial_path = Path(directory) / "initial.bhic"
+            initial_path = Path(directory) / "initial.txt"
             csv_path = Path(directory) / "measurements.csv"
             state = write_initial_conditions(
                 initial_path,
@@ -69,6 +71,8 @@ class CInitialConditionsAndRunnerTests(unittest.TestCase):
                 rows = list(csv.DictReader(source))
             self.assertEqual([row["variant"] for row in rows], ["sequential", "openmp"])
             self.assertTrue(all(row["N"] == "9" and row["seed"] == "1729" for row in rows))
+            self.assertTrue(all(row["input_source"] == "bhic1" for row in rows))
+            self.assertTrue(all(row["input_path"] == str(initial_path) for row in rows))
             self.assertTrue(all(row["threads_used"] == expected for row, expected in zip(rows, ("1", "2"))))
             self.assertTrue(all(row["schedule"] == "guided" for row in rows))
             self.assertTrue(all(row["exit_code"] == "0" for row in rows))
@@ -94,6 +98,91 @@ class CInitialConditionsAndRunnerTests(unittest.TestCase):
             ):
                 with self.subTest(count=count, bounds=bounds), self.assertRaises(ValueError):
                     write_initial_conditions(output, count, 1, bounds)
+
+
+class CExternalInputTests(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(RUNNER.exists(), "Run make -C c ../build/bh_benchmark first.")
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / 'particles,"external".bhic'
+        self.output = Path(directory.name) / "measurements.csv"
+        self.contents = "-2 0 1 0.2 -0.5 0 2\n1 -1 0 -0.3 0 0.1 0.75\n"
+
+    def run_c(self, *options):
+        return subprocess.run(
+            [str(RUNNER), "--input", str(self.path), "--csv", str(self.output),
+             "--dt", "0.01", "--steps", "2", "--theta", "0", "--epsilon", "0.1",
+             *options],
+            check=False, capture_output=True, text=True, timeout=15,
+        )
+
+    def test_external_run_matches_direct_energy_with_one_and_two_threads(self):
+        self.path.write_text(self.contents, encoding="ascii")
+        positions = [[-2.0, 0.0, 1.0], [1.0, -1.0, 0.0]]
+        velocities = [[0.2, -0.5, 0.0], [-0.3, 0.0, 0.1]]
+        masses = [2.0, 0.75]
+        final = integrate(positions, velocities, masses, 0.01, 2, "direct", epsilon=0.1)
+        reference = (
+            calculate_energy(positions, velocities, masses, epsilon=0.1),
+            calculate_energy(*final, masses, epsilon=0.1),
+        )
+        for threads, size_args in (("1", ()), ("2", ("--n", "2"))):
+            with self.subTest(threads=threads):
+                self.output = self.output.with_name(f"measurements-{threads}.csv")
+                result = self.run_c(
+                    "--threads", threads, "--repetitions", "2", "--variant", "both",
+                    *size_args,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with self.output.open(newline="", encoding="utf-8") as stream:
+                    rows = list(csv.DictReader(stream))
+                self.assertEqual(
+                    [(row["repetition"], row["variant"], row["threads_used"]) for row in rows],
+                    [("1", "sequential", "1"), ("1", "openmp", threads),
+                     ("2", "sequential", "1"), ("2", "openmp", threads)],
+                )
+                for row in rows:
+                    self.assertEqual(row["N"], "2")
+                    self.assertEqual(row["seed"], "")
+                    self.assertEqual(row["input_source"], "file")
+                    self.assertEqual(row["input_path"], str(self.path))
+                    self.assertEqual(row["input_file"], str(self.path))
+                    self.assertEqual(row["exit_code"], "0")
+                    self.assertEqual(
+                        tuple(float(row[key]) for key in ("xmin", "ymin", "zmin", "xmax", "ymax", "zmax")),
+                        (-2.0, -1.0, 0.0, 1.0, 0.0, 1.0),
+                    )
+                    for stage, energies in zip(("initial", "final"), reference):
+                        for quantity, expected in zip(("kinetic", "potential", "total"), energies):
+                            self.assertAlmostEqual(float(row[f"{quantity}_{stage}"]), expected, places=12)
+
+    def test_invalid_inputs_do_not_create_output(self):
+        for contents, options, message in (
+            (None, (), "Cannot open input"),
+            ("", (), "no particles found"),
+            (" \t\n", (), "no particles found"),
+            ("0 0 0 0 0 0 1\n\n1 2 3\n", (), "line 3"),
+            ("BHIC 1\nN 2\n" + self.contents, (), "(BHIC 1)"),
+            ("BHIC 2\n" + self.contents, (), "(BHIC 1)"),
+            (self.contents, ("--n", "3"), "contains 2 particles"),
+            (self.contents, ("--n", "0"), "Usage:"),
+        ):
+            with self.subTest(contents=contents, options=options):
+                if contents is not None:
+                    self.path.write_text(contents, encoding="ascii")
+                result = self.run_c(*options)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(self.output.exists())
+
+    def test_external_run_refuses_to_overwrite_existing_csv(self):
+        self.path.write_text(self.contents, encoding="ascii")
+        self.output.write_text("historical\n", encoding="ascii")
+        result = self.run_c()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Cannot open CSV output", result.stderr)
+        self.assertEqual(self.output.read_text(encoding="ascii"), "historical\n")
 
 
 if __name__ == "__main__":
