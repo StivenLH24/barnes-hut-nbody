@@ -87,6 +87,7 @@ class BenchmarkConfig:
     steps: int = None
     quick: bool = False
     input_path: Path = None
+    sequential_only: bool = False
 
     def validated(self):
         theta = _finite_real(self.theta, "theta")
@@ -305,6 +306,7 @@ def run_benchmarks(config):
     config.validated()
     samples = []
     repetitions = config.effective_repetitions
+    process_counts = () if config.sequential_only else config.process_counts
 
     if config.input_path is None:
         states = (generate_particles(size, config.seed) for size in config.effective_sizes)
@@ -335,7 +337,7 @@ def run_benchmarks(config):
                     repetition + 1, elapsed, acceleration_calculation_seconds=acceleration,
                     tree_build_seconds=tree_build,
                 ))
-                for processes in config.process_counts:
+                for processes in process_counts:
                     elapsed, initialized, calculated, closed = _measure_parallel_accelerations(
                         positions, masses, processes, config.block_size,
                         config.theta, config.G, config.epsilon,
@@ -360,7 +362,7 @@ def run_benchmarks(config):
                     particle_count, "integration", "sequential", 1, None,
                     repetition + 1, elapsed, integration_total_seconds=elapsed,
                 ))
-                for processes in config.process_counts:
+                for processes in process_counts:
                     started = time.perf_counter()
                     parallel_integrate(
                         positions, velocities, masses, config.dt, config.steps,
@@ -409,7 +411,10 @@ def _parse_args(argv=None):
     parser.add_argument("--workload", choices=("accelerations", "integration", "both"), default="both")
     parser.add_argument("--sizes", nargs="+", type=int, help="Tamaños generados o N esperado con --input.")
     parser.add_argument("--input", type=Path, help="Archivo de partículas de siete columnas.")
-    parser.add_argument("--processes", nargs="+", type=int, default=DEFAULT_PROCESS_COUNTS)
+    implementations = parser.add_mutually_exclusive_group()
+    implementations.add_argument("--processes", nargs="+", type=int, default=DEFAULT_PROCESS_COUNTS)
+    implementations.add_argument("--sequential-only", action="store_true",
+                                 help="Ejecuta únicamente la referencia secuencial.")
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--block-size", type=int, default=128)
     parser.add_argument("--seed", type=int, help="Semilla de generación (por defecto: 1729).")
@@ -443,6 +448,7 @@ def main(argv=None):
         steps=args.steps,
         quick=args.quick,
         input_path=args.input,
+        sequential_only=args.sequential_only,
     )
     try:
         if args.input is not None and Path(args.output).exists():

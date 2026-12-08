@@ -9,6 +9,49 @@
 | `benchmarks.mpi_diagnostic` | Fases del cálculo MPI de aceleraciones, incluida distribución, LET y recorrido remoto. Instrumentado; no comparar directamente con el runner end-to-end. | CSV crudo y resumen; rechaza sobrescribir archivos. |
 | `benchmarks.mpi_leapfrog_diagnostic` | Fases de cada paso Leapfrog MPI, migración Morton y aceleraciones. Admite `count`, `weighted` y `weighted_regularized`; no es el benchmark end-to-end sin instrumentación. | CSV crudo por rango/paso y resumen; rechaza sobrescribir archivos. |
 
+## Interfaz común CPU
+
+`benchmarks.run_cpu` ejecuta Leapfrog desde un archivo de siete columnas
+mediante el ejecutor especializado de cada backend. Consulta los argumentos
+con `python3 -B -m benchmarks.run_cpu --help`. Los parámetros físicos
+`--theta`, `--epsilon`, `--g`, `--dt` y `--steps` son explícitos.
+`--workers` y `--repetitions` tienen valor predeterminado 1.
+
+Desde la raíz, con un intérprete que disponga de `mpi4py` para el ejemplo MPI:
+
+```bash
+make -C c ../build/bh_benchmark
+cpu_args=(--input data/demo/initial_conditions.txt --theta 0 --epsilon 0.1
+          --g 1 --dt 0.01 --steps 2 --repetitions 1)
+python3 -B -m benchmarks.run_cpu "${cpu_args[@]}" --backend sequential --output /tmp/bh-sequential.csv
+python3 -B -m benchmarks.run_cpu "${cpu_args[@]}" --backend multiprocessing --workers 2 --output /tmp/bh-mp.csv
+python3 -B -m benchmarks.run_cpu "${cpu_args[@]}" --backend mpi --workers 2 --output /tmp/bh-mpi.csv
+python3 -B -m benchmarks.run_cpu "${cpu_args[@]}" --backend openmp --workers 2 --output /tmp/bh-openmp.csv
+python3 -B -m benchmarks.run_cpu "${cpu_args[@]}" --backend mpi --workers 2 --output "/tmp/bh preview.csv" --dry-run
+```
+
+La salida debe ser nueva. MPI usa `--output` para el resumen y crea un
+segundo CSV junto a él, con sufijo `.raw.csv` (por ejemplo, `bh-mpi.raw.csv`).
+El orquestador solicita cero warmups a MPI para hacer una ejecución por
+repetición. Secuencial exige un trabajador y usa `--sequential-only` en
+`benchmarks.runner`. Multiprocessing incluye la referencia secuencial en
+una fila independiente. OpenMP ejecuta solo la variante OpenMP y requiere
+que el directorio de salida exista.
+
+`MPIEXEC` y `MPI_PYTHON` permiten elegir el lanzador y el intérprete de
+MPI. Sus valores predeterminados son `mpirun` y el intérprete que ejecuta
+el orquestador. Ejecuta el comando directamente para que pueda iniciar
+su único lanzamiento MPI. `BH_BENCHMARK` permite seleccionar otro binario
+C/OpenMP, cuyo valor predeterminado es `build/bh_benchmark`.
+`--dry-run` muestra los argumentos con las rutas entrecomilladas cuando
+corresponde y permite inspeccionar un comando antes de tener el binario.
+
+Los ejecutores determinan N y conservan sus esquemas CSV y sus intervalos
+de medición. El orquestador delega el cálculo de métricas y no mide el
+tiempo del subprocess. Las modalidades de aceleraciones, generación
+interna, BHIC 1 y los ajustes propios de cada implementación siguen
+disponibles en los ejecutores especializados.
+
 ## Ejecución
 
 Desde la raíz del repositorio:
