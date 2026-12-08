@@ -45,6 +45,8 @@ CSV_FIELDS = (
     "pool_shutdown_median_seconds",
     "tree_build_median_seconds",
     "integration_total_median_seconds",
+    "input_source",
+    "input_path",
 )
 
 
@@ -75,7 +77,7 @@ class BenchmarkConfig:
     theta: float
     epsilon: float
     G: float = 1.0
-    sizes: tuple = DEFAULT_SIZES
+    sizes: tuple = None
     process_counts: tuple = DEFAULT_PROCESS_COUNTS
     repetitions: int = 3
     block_size: int = 128
@@ -84,6 +86,7 @@ class BenchmarkConfig:
     dt: float = None
     steps: int = None
     quick: bool = False
+    input_path: Path = None
 
     def validated(self):
         theta = _finite_real(self.theta, "theta")
@@ -103,15 +106,20 @@ class BenchmarkConfig:
         block_size = _positive_int(self.block_size, "block_size")
         if isinstance(self.seed, bool) or not isinstance(self.seed, int):
             raise TypeError("seed debe ser un entero.")
-        if not self.sizes:
+        if self.input_path is not None and self.quick:
+            raise ValueError("--input y --quick son incompatibles.")
+        sizes = DEFAULT_SIZES if self.sizes is None else self.sizes
+        if self.input_path is not None and self.sizes is not None and len(sizes) != 1:
+            raise ValueError("--input admite un único tamaño explícito en --sizes.")
+        if not sizes:
             raise ValueError("sizes no puede estar vacío.")
-        for size in self.sizes:
+        for size in sizes:
             _positive_int(size, "particle_count")
-            if not self.quick and not MIN_PARTICLES <= size <= MAX_PARTICLES:
+            if self.input_path is None and not self.quick and not MIN_PARTICLES <= size <= MAX_PARTICLES:
                 raise ValueError(
                     f"particle_count debe estar entre {MIN_PARTICLES} y {MAX_PARTICLES}."
                 )
-        if len(set(self.sizes)) != len(self.sizes):
+        if len(set(sizes)) != len(sizes):
             raise ValueError("sizes no puede contener valores repetidos.")
         if not self.process_counts:
             raise ValueError("process_counts no puede estar vacío.")
@@ -128,7 +136,9 @@ class BenchmarkConfig:
 
     @property
     def effective_sizes(self):
-        return (QUICK_PARTICLE_COUNT,) if self.quick else self.sizes
+        if self.quick:
+            return (QUICK_PARTICLE_COUNT,)
+        return DEFAULT_SIZES if self.sizes is None else self.sizes
 
     @property
     def effective_repetitions(self):
@@ -273,7 +283,7 @@ def _aggregate(samples, config):
             "epsilon": config.epsilon,
             "dt": config.dt if workload == "integration" else None,
             "steps": config.steps if workload == "integration" else None,
-            "seed": config.seed,
+            "seed": config.seed if config.input_path is None else None,
             "repetitions": len(case_samples),
             "median_seconds": median_seconds,
             "standard_deviation_seconds": stddev,
@@ -284,6 +294,8 @@ def _aggregate(samples, config):
             "pool_shutdown_median_seconds": phase_median("pool_shutdown_seconds"),
             "tree_build_median_seconds": phase_median("tree_build_seconds"),
             "integration_total_median_seconds": phase_median("integration_total_seconds"),
+            "input_source": "generated" if config.input_path is None else "file",
+            "input_path": config.input_path,
         })
     return rows
 
@@ -294,8 +306,25 @@ def run_benchmarks(config):
     samples = []
     repetitions = config.effective_repetitions
 
-    for particle_count in config.effective_sizes:
-        positions, velocities, masses = generate_particles(particle_count, config.seed)
+    if config.input_path is None:
+        states = (generate_particles(size, config.seed) for size in config.effective_sizes)
+    else:
+        # The BHIC exporter already imports generate_particles from this module.
+        from python.sequential.initial_conditions import load_initial_conditions
+
+        try:
+            state = load_initial_conditions(config.input_path)
+        except (OSError, ValueError) as error:
+            raise ValueError(f"No se pudo cargar --input {config.input_path}: {error}") from error
+        actual_count = len(state[0])
+        if config.sizes is not None and config.sizes[0] != actual_count:
+            raise ValueError(
+                f"--sizes indica {config.sizes[0]}, pero --input contiene {actual_count} partículas."
+            )
+        states = (state,)
+
+    for positions, velocities, masses in states:
+        particle_count = len(positions)
         if config.workload in ("accelerations", "both"):
             for repetition in range(repetitions):
                 elapsed, tree_build, acceleration = _measure_sequential_accelerations(
@@ -346,10 +375,10 @@ def run_benchmarks(config):
     return _aggregate(samples, config)
 
 
-def write_csv(rows, output_path):
+def write_csv(rows, output_path, *, overwrite=True):
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("w", newline="", encoding="utf-8") as csv_file:
+    with output_path.open("w" if overwrite else "x", newline="", encoding="utf-8") as csv_file:
         writer = csv.DictWriter(csv_file, fieldnames=CSV_FIELDS)
         writer.writeheader()
         writer.writerows(rows)
@@ -378,11 +407,12 @@ def _parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quick", action="store_true", help="Usa un caso pequeño de smoke test (N=96, una repetición).")
     parser.add_argument("--workload", choices=("accelerations", "integration", "both"), default="both")
-    parser.add_argument("--sizes", nargs="+", type=int, default=DEFAULT_SIZES)
+    parser.add_argument("--sizes", nargs="+", type=int, help="Tamaños generados o N esperado con --input.")
+    parser.add_argument("--input", type=Path, help="Archivo de partículas de siete columnas.")
     parser.add_argument("--processes", nargs="+", type=int, default=DEFAULT_PROCESS_COUNTS)
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--block-size", type=int, default=128)
-    parser.add_argument("--seed", type=int, default=1729)
+    parser.add_argument("--seed", type=int, help="Semilla de generación (por defecto: 1729).")
     parser.add_argument("--theta", type=float, required=True)
     parser.add_argument("--epsilon", type=float, required=True)
     parser.add_argument("--G", type=float, default=1.0)
@@ -390,6 +420,8 @@ def _parse_args(argv=None):
     parser.add_argument("--steps", type=int)
     parser.add_argument("--output", required=True, help="Ruta de salida para el CSV agregado.")
     args = parser.parse_args(argv)
+    if args.input is not None and args.seed is not None:
+        parser.error("--seed solo se usa para generación interna.")
     if args.workload in ("integration", "both") and (args.dt is None or args.steps is None):
         parser.error("--dt y --steps son obligatorios para integration o both.")
     return args
@@ -401,21 +433,27 @@ def main(argv=None):
         theta=args.theta,
         epsilon=args.epsilon,
         G=args.G,
-        sizes=tuple(args.sizes),
+        sizes=tuple(args.sizes) if args.sizes is not None else None,
         process_counts=tuple(args.processes),
         repetitions=args.repetitions,
         block_size=args.block_size,
-        seed=args.seed,
+        seed=1729 if args.seed is None else args.seed,
         workload=args.workload,
         dt=args.dt,
         steps=args.steps,
         quick=args.quick,
+        input_path=args.input,
     )
     try:
+        if args.input is not None and Path(args.output).exists():
+            raise ValueError(f"--output ya existe: {args.output}")
         rows = run_benchmarks(config)
     except (TypeError, ValueError) as error:
         raise SystemExit(f"Configuración inválida: {error}") from error
-    output_path = write_csv(rows, args.output)
+    try:
+        output_path = write_csv(rows, args.output, overwrite=args.input is None)
+    except OSError as error:
+        raise SystemExit(f"No se pudo escribir --output: {error}") from error
     print(format_summary(rows))
     print(f"\nCSV: {output_path}")
 

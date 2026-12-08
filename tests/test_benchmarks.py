@@ -1,12 +1,15 @@
 import csv
 import hashlib
+import io
 import random
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 from benchmarks import runner
+from python.sequential.leapfrog import integrate
 
 
 class BenchmarkTests(unittest.TestCase):
@@ -78,6 +81,9 @@ class BenchmarkTests(unittest.TestCase):
                 saved = list(csv.DictReader(csv_file))
         self.assertEqual(len(saved), 2)
         self.assertEqual(saved[1]["particle_count"], "20000")
+        self.assertEqual(saved[1]["input_source"], "generated")
+        self.assertEqual(saved[1]["input_path"], "")
+        self.assertEqual(saved[1]["seed"], "1729")
         self.assertIn("speedup", saved[1])
         self.assertIn("pool_initialization_median_seconds", saved[1])
         summary = runner.format_summary(rows)
@@ -133,6 +139,115 @@ class BenchmarkTests(unittest.TestCase):
         ):
             runner.run_benchmarks(config)
         self.assertEqual(digests(), before)
+
+
+class ExternalInputTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "particles.txt"
+        self.output = Path(directory.name) / "results.csv"
+        self.path.write_text("-2 0 1 0.2 -0.5 0 2\n1 -1 0 -0.3 0 0.1 0.75\n", encoding="utf-8")
+        self.state = (
+            [[-2.0, 0.0, 1.0], [1.0, -1.0, 0.0]],
+            [[0.2, -0.5, 0.0], [-0.3, 0.0, 0.1]],
+            [2.0, 0.75],
+        )
+        self.args = [
+            "--input", str(self.path), "--output", str(self.output),
+            "--theta", "0", "--epsilon", "0.1", "--workload", "accelerations",
+            "--processes", "2", "--repetitions", "2",
+        ]
+
+    def test_accelerations_cli_infers_count_and_records_input_metadata(self):
+        with (
+            patch.object(runner, "generate_particles") as generate,
+            patch.object(runner, "_measure_sequential_accelerations",
+                         wraps=runner._measure_sequential_accelerations) as sequential,
+            patch.object(runner, "_measure_parallel_accelerations",
+                         wraps=runner._measure_parallel_accelerations) as parallel,
+            redirect_stdout(io.StringIO()),
+        ):
+            runner.main(self.args)
+
+        generate.assert_not_called()
+        for measure in (sequential, parallel):
+            self.assertEqual(measure.call_count, 2)
+            for call in measure.call_args_list:
+                self.assertEqual(call.args[:2], (self.state[0], self.state[2]))
+        with self.output.open(newline="", encoding="utf-8") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual({row["implementation"] for row in rows}, {"sequential", "multiprocessing"})
+        for row in rows:
+            self.assertEqual(row["particle_count"], "2")
+            self.assertEqual(row["repetitions"], "2")
+            self.assertEqual(row["input_source"], "file")
+            self.assertEqual(row["input_path"], str(self.path))
+            self.assertEqual(row["seed"], "")
+
+    def test_integration_cli_repeats_original_state_and_matches_direct(self):
+        expected = integrate(*self.state, 0.01, 2, "direct", epsilon=0.1)
+
+        def verify(solver):
+            def checked(*args, **kwargs):
+                self.assertEqual(args[:3], self.state)
+                result = solver(*args, **kwargs)
+                for actual, reference in zip(result[0] + result[1], expected[0] + expected[1]):
+                    for value, target in zip(actual, reference):
+                        self.assertAlmostEqual(value, target, places=12)
+                self.assertEqual(args[:3], self.state)
+                return result
+            return checked
+
+        with (
+            patch.object(runner, "sequential_integrate",
+                         side_effect=verify(runner.sequential_integrate)) as sequential,
+            patch.object(runner, "parallel_integrate",
+                         side_effect=verify(runner.parallel_integrate)) as parallel,
+            redirect_stdout(io.StringIO()),
+        ):
+            runner.main(self.args + [
+                "--workload", "integration", "--sizes", "2", "--dt", "0.01", "--steps", "2",
+            ])
+        self.assertEqual(sequential.call_count, 2)
+        self.assertEqual(parallel.call_count, 2)
+
+    def test_rejects_invalid_input_before_running_either_solver(self):
+        for contents, extra, message in (
+            (None, [], "No se pudo cargar --input"),
+            ("", [], "no contiene partículas"),
+            ("0 0 0 0 0 0 1\n1 2\n", [], "Línea 2"),
+            ("0 0 0 0 0 0 1\n1 0 0 0 0 0 2\n", ["--sizes", "3"], "contiene 2 partículas"),
+            ("", ["--sizes", "2", "3"], "único tamaño"),
+            ("", ["--quick"], "incompatibles"),
+            ("", ["--seed", "1729"], "--seed solo se usa"),
+        ):
+            with (
+                self.subTest(contents=contents, extra=extra),
+                patch.object(runner, "_measure_sequential_accelerations") as sequential,
+                patch.object(runner, "_ParallelAccelerationPool") as workers,
+                redirect_stderr(io.StringIO()) as stderr,
+            ):
+                if contents is None:
+                    self.path.unlink()
+                else:
+                    self.path.write_text(contents, encoding="utf-8")
+                with self.assertRaises(SystemExit) as error:
+                    runner.main(self.args + extra)
+                self.assertNotEqual(error.exception.code, 0)
+                self.assertIn(message, str(error.exception) + stderr.getvalue())
+                sequential.assert_not_called()
+                workers.assert_not_called()
+                self.assertFalse(self.output.exists())
+
+    def test_external_run_preserves_existing_output(self):
+        self.output.write_text("historical\n", encoding="utf-8")
+        with patch.object(runner, "run_benchmarks") as run:
+            with self.assertRaisesRegex(SystemExit, "--output ya existe"):
+                runner.main(self.args)
+        run.assert_not_called()
+        self.assertEqual(self.output.read_text(encoding="utf-8"), "historical\n")
 
 
 if __name__ == "__main__":

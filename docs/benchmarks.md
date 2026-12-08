@@ -27,7 +27,15 @@ python3 -m benchmarks.runner --workload both --sizes 20000 50000 100000 200000 -
 
 `theta`, `epsilon` y, para integración, `dt` y `steps` deben elegirse explícitamente según la configuración experimental. `G=1` sigue el enunciado y se puede sobrescribir. Los parámetros no se presentan como valores óptimos. `block-size` solo configura el particionado, no la física.
 
-También se puede medir una sola carga con `--workload accelerations` o `--workload integration`. Los tamaños de una batería normal deben estar entre 20 000 y 200 000; solo el modo rápido usa un tamaño menor.
+También se puede medir una sola carga con `--workload accelerations` o `--workload integration`. Para generación interna, los tamaños de una batería normal deben estar entre 20 000 y 200 000.
+
+Con `--input`, el mismo comando ejecuta la referencia secuencial y las configuraciones multiprocessing sobre un archivo de siete columnas. El número de partículas se infiere del archivo. Si se indica `--sizes`, debe contener un único N igual al del archivo. `--quick` y `--seed` se reservan para generación interna. Usa una ruta de salida nueva para la entrada externa.
+
+```bash
+python3 -B -m benchmarks.runner --input data/demo/initial_conditions.txt --workload both --processes 2 --repetitions 2 --theta 0 --epsilon 0.1 --dt 0.01 --steps 2 --output /tmp/bh-external.csv
+```
+
+La lectura queda fuera del intervalo medido. Cada repetición recibe el estado inicial original y los integradores gestionan sus propias copias. El ejemplo usa dos partículas, dos procesos y dos pasos. Las comprobaciones focalizadas del runner se ejecutan con `python3 -B -m unittest discover -s tests -p 'test_benchmarks.py' -v`.
 
 ## Qué se mide
 
@@ -36,6 +44,8 @@ Para aceleraciones, la fila secuencial mide construcción del Octree más recorr
 Para integración, se mide la llamada completa del integrador KDK. Incluye creación y cierre del pool en multiprocessing; la interfaz actual no expone tiempos separados para cada aceleración o paso del integrador, así que no se atribuyen esas fases internamente.
 
 Cada fila CSV resume una configuración y contiene número de partículas, carga, implementación, procesos, bloque, parámetros, repeticiones, mediana, desviación estándar muestral, speedup y eficiencia. Con una sola repetición la desviación estándar queda vacía porque no es estimable. El resumen de consola muestra las métricas principales.
+
+Los CSV nuevos conservan las columnas históricas en el mismo orden y añaden `input_source` (`generated` o `file`) e `input_path` al final. Para un archivo externo, `particle_count` registra el N real, `input_path` registra la ruta suministrada y `seed` queda vacío. Para generación interna se guarda la semilla y `input_path` queda vacío.
 
 ## Interpretación y reproducción
 
