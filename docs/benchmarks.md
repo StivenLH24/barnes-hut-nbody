@@ -80,6 +80,62 @@ python3 -B -m benchmarks.runner --input data/demo/initial_conditions.txt --workl
 
 La lectura queda fuera del intervalo medido. Cada repetición recibe el estado inicial original y los integradores gestionan sus propias copias. El ejemplo usa dos partículas, dos procesos y dos pasos. Las comprobaciones focalizadas del runner se ejecutan con `python3 -B -m unittest discover -s tests -p 'test_benchmarks.py' -v`.
 
+## Distribuciones iniciales reproducibles
+
+`python.sequential.distributions` genera archivos ASCII
+`x y z vx vy vz mass`, separados por espacios, con 17 cifras significativas
+y masa individual `1/N`. Requiere una ruta nueva y muestra N, distribución,
+semilla, masa total y SHA-256 de los bytes escritos. Conserva el archivo y
+su checksum para repetir el mismo estado en los cuatro backends CPU.
+
+| Distribución | N mínimo | Posiciones y velocidades |
+|---|---:|---|
+| `uniform` | 1 | Generador histórico en `[0,1)^3`, en su orden original, con velocidades nulas. |
+| `colliding_clusters` | 2 | Centros A `(0.25, 0.5, 0.5)` y B `(0.75, 0.5, 0.5)`, radio 0.1 en ambos. Las velocidades son `(+0.5, 0, 0)` y `(-0.5, 0, 0)`. |
+| `concentrated` | 1 | Una esfera centrada en `(0.25, 0.25, 0.25)`, radio 0.1 y velocidades nulas. |
+| `asymmetric` | 2 | Centros A y B de `colliding_clusters`, radios 0.05 y 0.15, y velocidades nulas. |
+
+Las esferas se muestrean uniformemente en volumen. Un `random.Random(seed)`
+local propone puntos en el cubo `[-1,1]^3` y rechaza los que quedan fuera
+de la bola unitaria. Los puntos aceptados se escalan al radio y se trasladan
+al centro, sin recorte de coordenadas. En las distribuciones de dos cúmulos
+se mezclan las parejas de posición y velocidad con ese mismo generador.
+
+En `colliding_clusters` se asigna `ceil(N/2)` a A y el resto a B. Si N es
+impar, la partícula adicional en A deja un momento lineal de
+`(+rapidez/N, 0, 0)` con masa total unitaria. Para N par el momento neto
+es cero. En `asymmetric` se asigna a A
+`min(N-1, floor(0.85*N + 0.5))`. El redondeo es al entero más cercano con
+empates hacia arriba, y el límite garantiza al menos una partícula en B.
+
+`--radius` está disponible para `colliding_clusters` y `concentrated`, con
+radio finito en `(0, 0.25]`. El límite mantiene las esferas dentro del cubo
+unitario y evita el solapamiento de los cúmulos de igual radio. Los radios
+asimétricos son fijos. `--approach-speed` permite configurar una rapidez
+finita y positiva en `colliding_clusters`. Los parámetros describen solo
+el estado inicial. Una ejecución de dos pasos sirve para verificar la carga
+y la integración, y deja la dinámica de colisión a futuras simulaciones.
+
+Ejemplo pequeño desde la raíz del repositorio, con un intérprete compatible
+con MPI para el backend correspondiente:
+
+```bash
+make -C c ../build/bh_benchmark
+out="$(mktemp -d)"
+for distribution in uniform colliding_clusters concentrated asymmetric; do
+  python3 -B -m python.sequential.distributions --distribution "$distribution" \
+    --n 9 --seed 1729 --output "$out/$distribution.txt"
+done
+
+for backend in sequential multiprocessing mpi openmp; do
+  workers=2
+  if [[ "$backend" == sequential ]]; then workers=1; fi
+  python3 -B -m benchmarks.run_cpu --backend "$backend" --workers "$workers" \
+    --input "$out/colliding_clusters.txt" --theta 0.5 --epsilon 0.01 --g 1 \
+    --dt 0.001 --steps 2 --repetitions 1 --output "$out/$backend.csv"
+done
+```
+
 ## Qué se mide
 
 Para aceleraciones, la fila secuencial mide construcción del Octree más recorrido Barnes-Hut; el CSV también separa ambas fases. En multiprocessing, la medición end-to-end suma creación del pool y segmentos compartidos, cálculo (`compute`, que incluye la copia de posiciones/masas, construcción local del árbol por worker y recorrido) y cierre del pool. El CSV informa las medianas de esas fases por separado además del total. Las fases se toman en la misma ejecución de cada repetición. El tiempo de cálculo secuencial es solo recorrido; el paralelo incluye la construcción local de árboles, de modo que el total end-to-end es la comparación principal.
