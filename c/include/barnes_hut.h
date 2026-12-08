@@ -186,6 +186,17 @@ BHStatus bh_integrate_leapfrog_openmp(
     const BHLeapfrogConfig *config
 );
 
+/* Called after a complete step. The particle array is borrowed and read-only. */
+typedef BHStatus (*BHLeapfrogObserver)(
+    int64_t step, const BHParticle *particles, size_t count, void *context
+);
+
+/* Invoke observer at multiples of every and at the final step. */
+BHStatus bh_integrate_leapfrog_openmp_observed(
+    BHParticle *particles, size_t count, const BHLeapfrogConfig *config,
+    int64_t every, BHLeapfrogObserver observer, void *context
+);
+
 /* Pairwise Plummer potential and kinetic energy; values are returned in units
  * consistent with the input mass, length, velocity, G, and epsilon units. */
 BHStatus bh_calculate_energy(

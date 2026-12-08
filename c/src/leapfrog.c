@@ -310,7 +310,10 @@ static BHStatus bh_integrate(
     BHParticle *particles,
     size_t count,
     const BHLeapfrogConfig *config,
-    int parallel
+    int parallel,
+    int64_t every,
+    BHLeapfrogObserver observer,
+    void *context
 )
 {
     BHMortonParticle *ordered = NULL;
@@ -366,6 +369,12 @@ static BHStatus bh_integrate(
         if (status != BH_STATUS_OK) {
             goto cleanup;
         }
+        if (observer != NULL && ((step + 1) % every == 0 || step + 1 == config->steps)) {
+            status = observer(step + 1, particles, count, context);
+            if (status != BH_STATUS_OK) {
+                goto cleanup;
+            }
+        }
     }
     status = bh_validate_leapfrog_particles(particles, count);
 
@@ -396,7 +405,7 @@ BHStatus bh_integrate_leapfrog(
     const BHLeapfrogConfig *config
 )
 {
-    return bh_integrate(particles, count, config, 0);
+    return bh_integrate(particles, count, config, 0, 1, NULL, NULL);
 }
 
 BHStatus bh_integrate_leapfrog_openmp(
@@ -405,7 +414,18 @@ BHStatus bh_integrate_leapfrog_openmp(
     const BHLeapfrogConfig *config
 )
 {
-    return bh_integrate(particles, count, config, 1);
+    return bh_integrate(particles, count, config, 1, 1, NULL, NULL);
+}
+
+BHStatus bh_integrate_leapfrog_openmp_observed(
+    BHParticle *particles, size_t count, const BHLeapfrogConfig *config,
+    int64_t every, BHLeapfrogObserver observer, void *context
+)
+{
+    if (every <= 0 || observer == NULL) {
+        return BH_STATUS_INVALID_ARGUMENT;
+    }
+    return bh_integrate(particles, count, config, 1, every, observer, context);
 }
 
 static BHStatus bh_validate_energy_particles(const BHParticle *particles, size_t count)

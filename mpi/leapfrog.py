@@ -1077,7 +1077,8 @@ def integrate(comm, positions=None, velocities=None, masses=None, *, dt, steps,
               partition_mode="count", morton_cost_config=None,
               min_particles_per_rank=None, max_particles_per_rank=None,
               max_aabb_volume_ratio=_DEFAULT_MAX_AABB_VOLUME_RATIO,
-              max_aabb_aspect_ratio=_DEFAULT_MAX_AABB_ASPECT_RATIO):
+              max_aabb_aspect_ratio=_DEFAULT_MAX_AABB_ASPECT_RATIO,
+              observer=None, observe_every=1):
     """Integra por KDK y devuelve el estado Morton local de cada rango.
 
     Las entradas globales se proporcionan únicamente en ``root``. Los
@@ -1090,6 +1091,8 @@ def integrate(comm, positions=None, velocities=None, masses=None, *, dt, steps,
     iniciales, deliberadamente no ajustadas a una semilla.
     Los diagnósticos son opcionales: el modo weighted conserva sus métricas
     locales en ``ParticleBlock.partition_metrics`` aunque no se pase diagnostics.
+    observer(paso, bloque) se invoca en todos los rangos al completar un paso
+    múltiplo de observe_every y al finalizar.
     """
     local_error = None
     try:
@@ -1101,6 +1104,10 @@ def integrate(comm, positions=None, velocities=None, masses=None, *, dt, steps,
             raise ValueError("Se requiere dt, G y epsilon positivos, y theta no negativo.")
         if isinstance(steps, bool) or not isinstance(steps, int) or steps < 0:
             raise ValueError("steps debe ser un entero no negativo.")
+        if observer is not None and not callable(observer):
+            raise TypeError("observer debe ser invocable.")
+        if isinstance(observe_every, bool) or not isinstance(observe_every, int) or observe_every <= 0:
+            raise ValueError("observe_every debe ser un entero positivo.")
         if isinstance(root, bool) or not isinstance(root, int) or not 0 <= root < comm.Get_size():
             raise ValueError("root debe ser un rango MPI válido.")
         if diagnostics is not None and not all(
@@ -1146,7 +1153,7 @@ def integrate(comm, positions=None, velocities=None, masses=None, *, dt, steps,
         parameters = (dt, steps, theta, G, epsilon, root, partition_mode,
                       cost_signature, min_particles_per_rank,
                       max_particles_per_rank, max_aabb_volume_ratio,
-                      max_aabb_aspect_ratio)
+                      max_aabb_aspect_ratio, observer is not None, observe_every)
     except Exception as error:
         local_error = error
         parameters = None
@@ -1314,6 +1321,13 @@ def integrate(comm, positions=None, velocities=None, masses=None, *, dt, steps,
                                 current.global_count, current.bounds, current.counts,
                                 current.partition_metrics)
         accelerations = acceleration_block.accelerations
+        if observer is not None and (step % observe_every == 0 or step == steps):
+            local_error = None
+            try:
+                observer(step, current)
+            except Exception as error:
+                local_error = error
+            _sync_error(comm, local_error, "observación del estado", diagnostics)
         if diagnostics is not None:
             diagnostics.end_step(len(current.indices))
     return current

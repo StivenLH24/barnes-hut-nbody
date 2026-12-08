@@ -17,8 +17,10 @@ def integrate(
     epsilon,
     block_size,
     G=1.0,
+    *,
+    observer=None,
 ):
-    """Integra con KDK y devuelve copias de posiciones y velocidades finales."""
+    """Integra con KDK; observer recibe el estado prestado tras cada kick final."""
     dt = _finite_real(dt, "dt")
     if dt <= 0:
         raise ValueError("dt debe ser mayor que cero.")
@@ -45,7 +47,7 @@ def integrate(
     ) as pool:
         accelerations = pool.compute(positions, masses)
         half_dt = 0.5 * dt
-        for _ in range(steps):
+        for step in range(1, steps + 1):
             half_velocities = [
                 [velocities[i][axis] + half_dt * accelerations[i][axis] for axis in range(3)]
                 for i in range(len(positions))
@@ -62,6 +64,8 @@ def integrate(
             positions, velocities, accelerations = (
                 next_positions, next_velocities, next_accelerations
             )
+            if observer is not None:
+                observer(step, positions, velocities, masses)
 
         if any(
             not math.isfinite(value)

@@ -78,12 +78,15 @@ def _checked_accelerations(positions, masses, method, G, epsilon, theta):
     return result
 
 
-def integrate(positions, velocities, masses, dt, steps, method, *, epsilon, theta=None, G=1.0):
+def integrate(positions, velocities, masses, dt, steps, method, *, epsilon, theta=None, G=1.0,
+              observer=None):
     """Integra y devuelve copias de ``(positions, velocities)`` al tiempo final.
 
     ``method`` es ``"direct"`` o ``"barnes_hut"``. Barnes-Hut requiere
     ``theta``; ``epsilon`` siempre se especifica explícitamente. ``G`` conserva
     el valor predeterminado establecido por los módulos de fuerza del proyecto.
+    El observador opcional recibe (paso, posiciones, velocidades, masas)
+    después de cada kick final. Los datos prestados son de solo lectura.
     """
     dt = _finite_real(dt, "dt")
     if dt <= 0:
@@ -115,7 +118,7 @@ def integrate(positions, velocities, masses, dt, steps, method, *, epsilon, thet
 
     accelerations = _checked_accelerations(positions, masses, method, G, epsilon, theta)
     half_dt = 0.5 * dt
-    for _ in range(steps):
+    for step in range(1, steps + 1):
         half_velocities = [
             [velocities[i][axis] + half_dt * accelerations[i][axis] for axis in range(3)]
             for i in range(len(positions))
@@ -132,6 +135,8 @@ def integrate(positions, velocities, masses, dt, steps, method, *, epsilon, thet
             for i in range(len(positions))
         ]
         positions, velocities, accelerations = next_positions, next_velocities, next_accelerations
+        if observer is not None:
+            observer(step, positions, velocities, masses)
 
     if any(not math.isfinite(value) for vector in positions + velocities for value in vector):
         raise ValueError("La integración produjo posiciones o velocidades no finitas.")

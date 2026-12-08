@@ -110,3 +110,83 @@ implementación tras repetir la caracterización en los entornos admitidos.
 La prueba actual carece de un límite de aceptación para la magnitud de
 ese error. Los casos pequeños tampoco caracterizan rendimiento o
 escalabilidad.
+
+## Validación física configurable
+
+`benchmarks.physical_validation` selecciona un backend por ejecución:
+`direct`, `sequential`, `multiprocessing`, `mpi` u `openmp`. Reutiliza el
+lector de siete columnas, el generador determinista, la referencia directa
+y las métricas de `benchmarks.validation`. El ejecutor histórico de fuerzas
+y energía y `benchmarks.convergence` conservan sus comandos y esquemas.
+La interfaz nueva integra toda la trayectoria en una sola llamada y permite
+reproducir pares `dt, steps` a duración constante.
+
+Ejemplos funcionales pequeños desde la raíz, con rutas de salida nuevas:
+
+```bash
+make -C c ../build/bh_cross_validation
+python3 -B -m benchmarks.physical_validation --mode forces --backend sequential \
+  --input data/demo/initial_conditions.txt --g 1 --theta 0 --epsilon 0.1 \
+  --output /tmp/bh-small-force.csv
+python3 -B -m benchmarks.physical_validation --mode energy --backend openmp --workers 2 \
+  --input data/demo/initial_conditions.txt --g 1 --theta 0 --epsilon 0.1 \
+  --dt 0.01 --steps 5 --duration 0.05 --energy-every 2 --output /tmp/bh-small-energy.csv
+python3 -B -m unittest tests.test_physical_validation -v
+```
+
+Para MPI se necesita `mpi4py` compatible con el lanzador. Ejecuta Python
+directamente y usa `MPIEXEC` o `MPI_PYTHON` para seleccionar los programas
+si difieren de `mpirun` o del intérprete actual. La prueba usa hasta dos
+trabajadores y pone límites de tiempo a los subprocesos. Las ejecuciones
+normales pueden durar lo que requiera la configuración.
+
+En fuerzas se compara cada vector por ID original. El CSV contiene el
+máximo absoluto por componente, el máximo de la norma del error por
+partícula y el L2 global relativo
+`||a - a_directa||₂ / ||a_directa||₂`. También registra la media y el máximo
+de los cocientes individuales definidos, junto con el número de cocientes
+indefinidos. Las magnitudes absolutas tienen las unidades de aceleración de
+la entrada. Todos los cocientes son fracciones. Se calcula la norma de
+forma escalada para incluir referencias pequeñas no nulas sin imponer un
+piso al denominador. Ante norma cero o cociente fuera del rango finito se
+escribe `n/a` y se conservan las métricas absolutas. Cada ejecución de fuerzas
+calcula su referencia directa una vez.
+
+En energía, `K = ½ Σ mᵢ ||vᵢ||²`,
+`U = −G Σ(i<j) mᵢmⱼ / sqrt(||rᵢ−rⱼ||² + epsilon²)` y `E = K + U`.
+Las energías se expresan en unidades de masa por longitud al cuadrado
+divididas por tiempo al cuadrado. El tiempo físico es `paso * dt`, en las
+unidades del sistema de entrada. La deriva absoluta es `|E−E₀|` y la relativa
+es `|E−E₀| / |E₀|`. Si `E₀ = 0`, las derivas relativas figuran como `n/a`.
+Se registra el paso 0, los múltiplos de `--energy-every` y el paso final.
+La deriva máxima corresponde a esas muestras. Con el ejemplo anterior,
+los pasos son 0, 2, 4 y 5 y la deriva relativa final observada es
+aproximadamente `1.735e-7`, expresada como fracción.
+
+Los observadores están desactivados en los runners de rendimiento. Python
+observa después del kick final, conservando el mismo pool en multiprocessing.
+MPI reúne los bloques en el rank raíz únicamente en pasos muestreados.
+OpenMP reutiliza el auxiliar C y su API de energía en los mismos puntos.
+Los CSV registran `G`, `theta`, `epsilon`, backend, trabajadores, N,
+origen, semilla, parámetros temporales y SHA-256 de las siete columnas
+canónicas en el orden original, serializadas con 17 cifras significativas.
+La referencia directa de fuerzas y cada muestra de energía cuestan O(N²).
+Los CSV de validación física no contienen tiempos de rendimiento.
+
+Para preparar campañas posteriores, sustituye `N` por el tamaño elegido.
+La opción `--duration` comprueba que se conserve `dt * steps`; se debe usar
+el mismo conjunto y los mismos parámetros físicos al variar `dt`.
+Los siguientes comandos están disponibles y no se ejecutaron en esta tarea:
+
+```bash
+python3 -B -m benchmarks.physical_validation --mode forces --backend sequential \
+  --n "$N" --seed 1729 --g 1 --theta 0.5 --epsilon 0.01 --output "forces-N${N}.csv"
+
+for pair in '0.02 50' '0.01 100' '0.005 200' '0.0025 400' '0.00125 800'; do
+  read -r dt steps <<< "$pair"
+  python3 -B -m benchmarks.physical_validation --mode energy --backend sequential \
+    --n "$N" --seed 1729 --g 1 --theta 0.5 --epsilon 0.01 \
+    --dt "$dt" --steps "$steps" --duration 1 --energy-every 50 \
+    --output "energy-N${N}-dt${dt}.csv"
+done
+```

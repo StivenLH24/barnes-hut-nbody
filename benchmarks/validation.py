@@ -40,12 +40,12 @@ def relative_error(reference, actual):
         for expected, value in zip(reference_vector, actual_vector):
             if not math.isfinite(expected) or not math.isfinite(value):
                 return None
-            reference_terms.append(expected * expected)
-            error_terms.append((value - expected) ** 2)
-    denominator_squared = math.fsum(reference_terms)
-    if not math.isfinite(denominator_squared) or denominator_squared == 0.0:
+            reference_terms.append(expected)
+            error_terms.append(value - expected)
+    denominator = math.hypot(*reference_terms)
+    if not math.isfinite(denominator) or denominator == 0.0:
         return None
-    result = math.sqrt(math.fsum(error_terms)) / math.sqrt(denominator_squared)
+    result = math.hypot(*error_terms) / denominator
     return result if math.isfinite(result) else None
 
 
@@ -62,18 +62,15 @@ def calculate_energy(positions, velocities, masses, G=1.0, epsilon=0.01):
         if not math.isfinite(mass) or mass < 0:
             raise ValueError("Las masas deben ser finitas y no negativas.")
         kinetic_terms.append(0.5 * mass * math.fsum(value * value for value in velocity))
-    potential_terms = []
-    for i in range(len(positions)):
-        for j in range(i + 1, len(positions)):
-            distance_squared = math.fsum(
-                (positions[i][axis] - positions[j][axis]) ** 2 for axis in range(3)
-            )
-            potential_terms.append(
-                -G * masses[i] * masses[j]
-                / math.sqrt(distance_squared + epsilon * epsilon)
-            )
+    def potential_terms():
+        for i in range(len(positions)):
+            for j in range(i + 1, len(positions)):
+                distance_squared = math.fsum(
+                    (positions[i][axis] - positions[j][axis]) ** 2 for axis in range(3)
+                )
+                yield -G * masses[i] * masses[j] / math.sqrt(distance_squared + epsilon * epsilon)
     kinetic = math.fsum(kinetic_terms)
-    potential = math.fsum(potential_terms)
+    potential = math.fsum(potential_terms())
     return kinetic, potential, kinetic + potential
 
 
