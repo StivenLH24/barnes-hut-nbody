@@ -1,0 +1,14 @@
+ M ../../../../c/README.md
+ M ../../../../c/include/barnes_hut.h
+ M ../../../../c/src/accelerations.c
+ M ../../../../c/src/benchmark.c
+ M ../../../../c/src/leapfrog.c
+ M ../../../../c/tests/test_accelerations.c
+ M ../../../../c/tests/test_leapfrog.c
+ M ../../../../tests/test_c_benchmark_runner.py
+?? ./
+?? ../pilot.worPy6SC.zip
+?? ../smoke.Vj3hmIRR.zip
+?? ../smoke.Vj3hmIRR/
+?? ../../physical_validation/energy_confirmation_n256.4EMZcZlL/
+?? ../../physical_validation/energy_pilot_n256.s77jsGLA/
