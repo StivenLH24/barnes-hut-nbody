@@ -19,8 +19,9 @@ def integrate(
     G=1.0,
     *,
     observer=None,
+    diagnostics=None,
 ):
-    """Integra con KDK; observer recibe el estado prestado tras cada kick final."""
+    """Integra con KDK; diagnostics recibe métricas por evaluación desde el pool."""
     dt = _finite_real(dt, "dt")
     if dt <= 0:
         raise ValueError("dt debe ser mayor que cero.")
@@ -43,7 +44,7 @@ def integrate(
         return positions, velocities
 
     with _ParallelAccelerationPool(
-        len(positions), num_processes, block_size, theta, G, epsilon
+        len(positions), num_processes, block_size, theta, G, epsilon, diagnostics=diagnostics
     ) as pool:
         accelerations = pool.compute(positions, masses)
         half_dt = 0.5 * dt

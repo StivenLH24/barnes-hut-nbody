@@ -136,6 +136,58 @@ for backend in sequential multiprocessing mpi openmp; do
 done
 ```
 
+## Diagnóstico por trabajador de multiprocessing
+
+`benchmarks.runner --worker-output RUTA` genera un CSV adicional para
+`accelerations`, `integration` o `both`. Funciona con `--input`,
+`--processes` y `--block-size`. Las dos salidas requieren rutas nuevas.
+El diagnóstico se activa solo con ese argumento y requiere multiprocessing.
+
+```bash
+out="$(mktemp -d)"
+python3 -B -m python.sequential.distributions --distribution asymmetric \
+  --n 9 --seed 1729 --output "$out/asymmetric.txt"
+python3 -B -m benchmarks.runner --input "$out/asymmetric.txt" \
+  --workload accelerations --processes 4 --block-size 5 --repetitions 1 \
+  --theta 0.5 --epsilon 0.01 --G 1 --output "$out/forces.csv" \
+  --worker-output "$out/forces-workers.csv"
+python3 -B -m benchmarks.runner --input "$out/asymmetric.txt" \
+  --workload integration --processes 2 --block-size 3 --repetitions 1 \
+  --theta 0.5 --epsilon 0.01 --G 1 --dt 0.00125 --steps 2 \
+  --output "$out/integration.csv" --worker-output "$out/integration-workers.csv"
+```
+
+Cada fila corresponde a un PID, una repetición y una evaluación. El CSV
+incluye N, procesos solicitados y efectivos, tamaño de bloque, `theta`,
+`epsilon`, `G`, `dt`, pasos y procedencia. Para archivos externos,
+`input_source=file`, `input_path` registra la ruta y `seed` queda vacío.
+Para generación interna, `input_source=generated` y se conserva la semilla.
+
+- `blocks` cuenta bloques terminados y `targets` cuenta sus partículas
+  objetivo. Cada evaluación exitosa procesa N objetivos.
+- `tree_rebuilds` vale uno por trabajador activo en cada evaluación.
+  `tree_seconds` mide la construcción y validación de su árbol privado.
+- `force_seconds` mide `_accelerations_for_block`, incluido el recorrido,
+  la suma de contribuciones y la validación de las aceleraciones.
+- `work_seconds` mide cada bloque completo, de inicio a fin en el worker.
+  Incluye las dos fases anteriores, la preparación local y la escritura
+  de resultados. No se suma a las subfases. Excluye espera de cola y la
+  transferencia del resultado del worker al padre.
+
+Los PID se obtienen del listado de procesos de `multiprocessing.Pool`
+en CPython antes y después de cada evaluación, y se incorporan los PID
+que devolvieron bloques. `processes_effective` cuenta esos PID distintos.
+Un trabajador sin bloques aparece con ceros. Si el pool sustituye un PID
+durante una evaluación, el conteo describe los procesos observados durante
+ella y no la concurrencia instantánea.
+
+Fuerzas usa la evaluación 0. Leapfrog usa 0 para las aceleraciones
+iniciales y una evaluación por paso completado, en el mismo pool durante
+toda la repetición. Se añaden cronómetros por bloque, metadatos a los
+retornos existentes y agregación en el padre. Los CSV se escriben después
+de medir. El CSV agregado de una ejecución instrumentada incluye su
+sobrecoste. Para medir rendimiento base, ejecutar sin `--worker-output`.
+
 ## Qué se mide
 
 Para aceleraciones, la fila secuencial mide construcción del Octree más recorrido Barnes-Hut; el CSV también separa ambas fases. En multiprocessing, la medición end-to-end suma creación del pool y segmentos compartidos, cálculo (`compute`, que incluye la copia de posiciones/masas, construcción local del árbol por worker y recorrido) y cierre del pool. El CSV informa las medianas de esas fases por separado además del total. Las fases se toman en la misma ejecución de cada repetición. El tiempo de cálculo secuencial es solo recorrido; el paralelo incluye la construcción local de árboles, de modo que el total end-to-end es la comparación principal.

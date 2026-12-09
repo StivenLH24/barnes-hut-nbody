@@ -2,9 +2,12 @@
 
 import math
 import multiprocessing as std_multiprocessing
+import os
+from dataclasses import dataclass
 from multiprocessing import shared_memory
 from multiprocessing.util import Finalize
 from numbers import Real
+from time import perf_counter
 
 from python.sequential import barnes_hut as sequential_barnes_hut
 from python.sequential.octree import Octree
@@ -19,6 +22,18 @@ _WORKER_STEP = None
 _WORKER_THETA = None
 _WORKER_G = None
 _WORKER_EPSILON = None
+_WORKER_DIAGNOSTIC_PID = None
+
+
+@dataclass
+class WorkerMetrics:
+    pid: int
+    blocks: int = 0
+    targets: int = 0
+    tree_rebuilds: int = 0
+    tree_seconds: float = 0.0
+    force_seconds: float = 0.0
+    work_seconds: float = 0.0
 
 
 def _finite_real(value, name):
@@ -99,9 +114,10 @@ def _close_worker_memory():
     _WORKER_HANDLES = ()
 
 
-def _initialize_worker(position_name, mass_name, acceleration_name, particle_count):
+def _initialize_worker(position_name, mass_name, acceleration_name, particle_count, diagnostic=False):
     global _WORKER_HANDLES, _WORKER_POSITIONS, _WORKER_MASSES, _WORKER_ACCELERATIONS
     global _WORKER_TREE, _WORKER_STEP
+    global _WORKER_DIAGNOSTIC_PID
     opened_handles = []
     try:
         opened_handles.append(shared_memory.SharedMemory(name=position_name))
@@ -118,6 +134,7 @@ def _initialize_worker(position_name, mass_name, acceleration_name, particle_cou
     _WORKER_ACCELERATIONS = acceleration_memory.buf.cast("d")[:particle_count * 3]
     _WORKER_TREE = None
     _WORKER_STEP = None
+    _WORKER_DIAGNOSTIC_PID = os.getpid() if diagnostic else None
     Finalize(None, _close_worker_memory, exitpriority=10)
 
 
@@ -174,14 +191,21 @@ def _accelerations_for_block(tree, start, end, theta, G, epsilon):
 def _compute_block(task):
     global _WORKER_TREE, _WORKER_STEP, _WORKER_THETA, _WORKER_G, _WORKER_EPSILON
     step, start, end, theta, G, epsilon = task
-    if step != _WORKER_STEP:
+    diagnostic = _WORKER_DIAGNOSTIC_PID is not None
+    work_start = perf_counter() if diagnostic else None
+    rebuild = step != _WORKER_STEP
+    tree_seconds = 0.0
+    if rebuild:
         positions = [
             tuple(_WORKER_POSITIONS[index * 3 + axis] for axis in range(3))
             for index in range(len(_WORKER_MASSES))
         ]
         masses = [_WORKER_MASSES[index] for index in range(len(_WORKER_MASSES))]
+        tree_start = perf_counter() if diagnostic else None
         _WORKER_TREE = Octree(positions, masses)
         sequential_barnes_hut._validate_tree(_WORKER_TREE)
+        if diagnostic:
+            tree_seconds = perf_counter() - tree_start
         _WORKER_STEP = step
         _WORKER_THETA = theta
         _WORKER_G = G
@@ -189,17 +213,22 @@ def _compute_block(task):
     elif (theta, G, epsilon) != (_WORKER_THETA, _WORKER_G, _WORKER_EPSILON):
         raise ValueError("Los parámetros físicos no pueden cambiar dentro de un mismo paso.")
 
+    force_start = perf_counter() if diagnostic else None
     values = _accelerations_for_block(_WORKER_TREE, start, end, theta, G, epsilon)
+    force_seconds = perf_counter() - force_start if diagnostic else 0.0
     for offset, vector in enumerate(values, start):
         for axis, value in enumerate(vector):
             _WORKER_ACCELERATIONS[offset * 3 + axis] = value
+    if diagnostic:
+        return (start, end, _WORKER_DIAGNOSTIC_PID, int(rebuild), tree_seconds,
+                force_seconds, perf_counter() - work_start)
     return start, end
 
 
 class _ParallelAccelerationPool:
     """Pool persistente y segmentos compartidos para una simulación."""
 
-    def __init__(self, particle_count, num_processes, block_size, theta, G, epsilon):
+    def __init__(self, particle_count, num_processes, block_size, theta, G, epsilon, *, diagnostics=None):
         self.particle_count = particle_count
         self.num_processes = num_processes
         self.block_size = block_size
@@ -211,6 +240,7 @@ class _ParallelAccelerationPool:
         self._pool = None
         self._closed = False
         self._step = 0
+        self._diagnostics = diagnostics
         try:
             position_memory = shared_memory.SharedMemory(
                 create=True, size=max(8, particle_count * 3 * 8)
@@ -239,6 +269,7 @@ class _ParallelAccelerationPool:
                     mass_memory.name,
                     acceleration_memory.name,
                     particle_count,
+                    diagnostics is not None,
                 ),
             )
         except BaseException:
@@ -262,12 +293,39 @@ class _ParallelAccelerationPool:
         )
         # Consuming the full iterator is the barrier before the parent can
         # publish positions for the next geometry.
-        for _ in self._pool.imap_unordered(_compute_block, tasks, chunksize=1):
-            pass
+        if self._diagnostics is None:
+            for _ in self._pool.imap_unordered(_compute_block, tasks, chunksize=1):
+                pass
+        else:
+            metrics = self._collect_worker_metrics(tasks)
+            self._diagnostics(step, metrics)
         return [
             [self._acceleration_view[index * 3 + axis] for axis in range(3)]
             for index in range(self.particle_count)
         ]
+
+    def _worker_pids(self):
+        # multiprocessing.Pool has no public roster of worker processes.
+        return [process.pid for process in self._pool._pool[:]]
+
+    def _collect_worker_metrics(self, tasks):
+        metrics = {pid: WorkerMetrics(pid) for pid in self._worker_pids()}
+        for start, end, pid, rebuilt, tree, force, work in self._pool.imap_unordered(
+            _compute_block, tasks, chunksize=1,
+        ):
+            if pid not in metrics:
+                metrics[pid] = WorkerMetrics(pid)
+            worker = metrics[pid]
+            worker.blocks += 1
+            worker.targets += end - start
+            worker.tree_rebuilds += rebuilt
+            worker.tree_seconds += tree
+            worker.force_seconds += force
+            worker.work_seconds += work
+        for pid in self._worker_pids():
+            if pid not in metrics:
+                metrics[pid] = WorkerMetrics(pid)
+        return tuple(metrics[pid] for pid in sorted(metrics))
 
     def close(self, terminate=False):
         if self._closed:
@@ -307,12 +365,14 @@ class _ParallelAccelerationPool:
 
 
 def compute_accelerations(
-    positions, masses, num_processes, theta, G, epsilon, block_size
+    positions, masses, num_processes, theta, G, epsilon, block_size, *, diagnostics=None
 ):
     """Calcula aceleraciones Barnes-Hut con memoria compartida y procesos.
 
     Todos los parámetros se reciben explícitamente para no introducir valores
     predeterminados físicos o de configuración de bloques.
+    diagnostics, si se indica, recibe (evaluación, métricas por trabajador)
+    en el proceso principal. La primera evaluación tiene índice cero.
     """
     num_processes = _positive_int(num_processes, "num_processes")
     block_size = _positive_int(block_size, "block_size")
@@ -330,7 +390,7 @@ def compute_accelerations(
         return []
 
     with _ParallelAccelerationPool(
-        len(positions), num_processes, block_size, theta, G, epsilon
+        len(positions), num_processes, block_size, theta, G, epsilon, diagnostics=diagnostics
     ) as pool:
         return pool.compute(positions, masses)
 

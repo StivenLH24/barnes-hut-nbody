@@ -7,7 +7,7 @@ import math
 import random
 import statistics
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from numbers import Real
 from pathlib import Path
 
@@ -47,6 +47,13 @@ CSV_FIELDS = (
     "integration_total_median_seconds",
     "input_source",
     "input_path",
+)
+WORKER_CSV_FIELDS = (
+    "particle_count", "workload", "processes_requested", "processes_effective",
+    "block_size", "repetition", "evaluation", "theta", "epsilon", "G",
+    "dt", "steps", "input_source", "input_path", "seed",
+    "pid", "blocks", "targets", "tree_rebuilds", "tree_seconds",
+    "force_seconds", "work_seconds",
 )
 
 
@@ -211,11 +218,11 @@ def _measure_sequential_accelerations(positions, masses, theta, G, epsilon):
 
 
 def _measure_parallel_accelerations(
-    positions, masses, processes, block_size, theta, G, epsilon
+    positions, masses, processes, block_size, theta, G, epsilon, *, diagnostics=None
 ):
     started = time.perf_counter()
     pool = _ParallelAccelerationPool(
-        len(positions), processes, block_size, theta, G, epsilon
+        len(positions), processes, block_size, theta, G, epsilon, diagnostics=diagnostics
     )
     initialized = time.perf_counter()
     try:
@@ -301,9 +308,39 @@ def _aggregate(samples, config):
     return rows
 
 
-def run_benchmarks(config):
+def _worker_callback(rows, config, particle_count, workload, processes, repetition):
+    if rows is None:
+        return {}
+    metadata = {
+        "particle_count": particle_count,
+        "workload": workload,
+        "processes_requested": processes,
+        "block_size": config.block_size,
+        "repetition": repetition + 1,
+        "theta": config.theta,
+        "epsilon": config.epsilon,
+        "G": config.G,
+        "dt": config.dt if workload == "integration" else None,
+        "steps": config.steps if workload == "integration" else None,
+        "input_source": "generated" if config.input_path is None else "file",
+        "input_path": config.input_path,
+        "seed": config.seed if config.input_path is None else None,
+    }
+
+    def record(evaluation, metrics):
+        rows.extend({
+            **metadata, "evaluation": evaluation, "processes_effective": len(metrics),
+            **asdict(worker),
+        } for worker in metrics)
+
+    return {"diagnostics": record}
+
+
+def run_benchmarks(config, *, worker_rows=None):
     """Ejecuta pruebas agregadas; las entradas físicas son iguales por caso."""
     config.validated()
+    if worker_rows is not None and config.sequential_only:
+        raise ValueError("El diagnóstico por trabajador requiere multiprocessing.")
     samples = []
     repetitions = config.effective_repetitions
     process_counts = () if config.sequential_only else config.process_counts
@@ -338,9 +375,12 @@ def run_benchmarks(config):
                     tree_build_seconds=tree_build,
                 ))
                 for processes in process_counts:
+                    diagnostic = _worker_callback(
+                        worker_rows, config, particle_count, "accelerations", processes, repetition,
+                    )
                     elapsed, initialized, calculated, closed = _measure_parallel_accelerations(
                         positions, masses, processes, config.block_size,
-                        config.theta, config.G, config.epsilon,
+                        config.theta, config.G, config.epsilon, **diagnostic,
                     )
                     samples.append(_Sample(
                         particle_count, "accelerations", "multiprocessing", processes,
@@ -363,10 +403,14 @@ def run_benchmarks(config):
                     repetition + 1, elapsed, integration_total_seconds=elapsed,
                 ))
                 for processes in process_counts:
+                    diagnostic = _worker_callback(
+                        worker_rows, config, particle_count, "integration", processes, repetition,
+                    )
                     started = time.perf_counter()
                     parallel_integrate(
                         positions, velocities, masses, config.dt, config.steps,
                         processes, config.theta, config.epsilon, config.block_size, config.G,
+                        **diagnostic,
                     )
                     elapsed = time.perf_counter() - started
                     samples.append(_Sample(
@@ -377,11 +421,11 @@ def run_benchmarks(config):
     return _aggregate(samples, config)
 
 
-def write_csv(rows, output_path, *, overwrite=True):
+def write_csv(rows, output_path, *, overwrite=True, fields=CSV_FIELDS):
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w" if overwrite else "x", newline="", encoding="utf-8") as csv_file:
-        writer = csv.DictWriter(csv_file, fieldnames=CSV_FIELDS)
+        writer = csv.DictWriter(csv_file, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
     return output_path
@@ -424,9 +468,13 @@ def _parse_args(argv=None):
     parser.add_argument("--dt", type=float)
     parser.add_argument("--steps", type=int)
     parser.add_argument("--output", required=True, help="Ruta de salida para el CSV agregado.")
+    parser.add_argument("--worker-output", type=Path,
+                        help="CSV nuevo de diagnóstico por trabajador y evaluación de fuerzas.")
     args = parser.parse_args(argv)
     if args.input is not None and args.seed is not None:
         parser.error("--seed solo se usa para generación interna.")
+    if args.worker_output is not None and args.sequential_only:
+        parser.error("--worker-output requiere multiprocessing.")
     if args.workload in ("integration", "both") and (args.dt is None or args.steps is None):
         parser.error("--dt y --steps son obligatorios para integration o both.")
     return args
@@ -450,14 +498,26 @@ def main(argv=None):
         input_path=args.input,
         sequential_only=args.sequential_only,
     )
+    worker_rows = [] if args.worker_output is not None else None
     try:
-        if args.input is not None and Path(args.output).exists():
+        if worker_rows is not None:
+            if args.worker_output.resolve() == Path(args.output).resolve():
+                raise ValueError("--worker-output y --output requieren rutas distintas.")
+            if args.worker_output.exists() or args.worker_output.is_symlink():
+                raise ValueError(f"--worker-output ya existe: {args.worker_output}")
+        if (args.input is not None or worker_rows is not None) and Path(args.output).exists():
             raise ValueError(f"--output ya existe: {args.output}")
-        rows = run_benchmarks(config)
+        rows = run_benchmarks(config, worker_rows=worker_rows)
     except (TypeError, ValueError) as error:
         raise SystemExit(f"Configuración inválida: {error}") from error
     try:
-        output_path = write_csv(rows, args.output, overwrite=args.input is None)
+        output_path = write_csv(
+            rows, args.output, overwrite=args.input is None and worker_rows is None,
+        )
+        if worker_rows is not None:
+            worker_path = write_csv(worker_rows, args.worker_output, overwrite=False,
+                                    fields=WORKER_CSV_FIELDS)
+            print(f"CSV por trabajador: {worker_path}")
     except OSError as error:
         raise SystemExit(f"No se pudo escribir --output: {error}") from error
     print(format_summary(rows))
