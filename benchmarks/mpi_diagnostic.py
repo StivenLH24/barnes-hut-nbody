@@ -13,19 +13,24 @@ Los CSV son exclusivos de esta herramienta y nunca se sobrescriben.
 
 import argparse
 import csv
+import hashlib
 import math
 import platform
 import statistics
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from mpi4py import MPI
 
+from benchmarks.mpi_runner import _sync_error
+from benchmarks.physical_validation import _particle_rows
 from benchmarks.runner import generate_particles
 from mpi.accelerations import compute_local_accelerations
 from mpi.diagnostics import MPIDiagnostics
 from mpi.octree import LocalOctree
 from mpi.partition import distribute_particles
+from python.sequential.initial_conditions import load_initial_conditions
 
 
 PHASES = (
@@ -78,6 +83,60 @@ SUMMARY_FIELDS = (
     "rank_seconds_max", "rank_seconds_mean", "unattributed_seconds_max",
     "unattributed_seconds_mean",
 )
+
+
+INPUT_FIELDS = ("input_source", "input_path", "state_sha256")
+
+
+def _diagnostic_input(comm, particle_count, seed, input_path, root):
+    state = metadata = error = None
+    if comm.Get_rank() == root:
+        try:
+            if input_path is None:
+                count = 20_000 if particle_count is None else particle_count
+                seed = 1729 if seed is None else seed
+                state = generate_particles(count, seed)
+            else:
+                if root != 0:
+                    raise ValueError("--input requiere --root 0.")
+                if seed is not None:
+                    raise ValueError("--seed solo se usa para generación interna.")
+                state = load_initial_conditions(input_path)
+                count = len(state[0])
+                if particle_count is not None and particle_count != count:
+                    raise ValueError(
+                        f"--particles indica {particle_count}, pero --input contiene {count} partículas."
+                    )
+            digest = hashlib.sha256()
+            for row in _particle_rows(state):
+                digest.update(row.encode("ascii"))
+            metadata = {
+                "input_source": "generated" if input_path is None else "file",
+                "input_path": "" if input_path is None else str(input_path),
+                "seed": seed if input_path is None else "",
+                "state_sha256": digest.hexdigest(),
+            }
+        except Exception as caught:
+            error = ValueError(f"--input {input_path}: {caught}") if input_path is not None else caught
+            count = None
+    else:
+        count = None
+    _sync_error(comm, error, "condiciones iniciales del diagnóstico")
+    count, metadata = comm.bcast((count, metadata), root=root)
+    return state, count, metadata
+
+
+def _collective_args(comm, parse_args, argv):
+    args = exit_code = None
+    if comm.Get_rank() == 0:
+        try:
+            args = parse_args(argv)
+        except SystemExit as error:
+            exit_code = error.code
+    args, exit_code = comm.bcast((args, exit_code), root=0)
+    if exit_code is not None:
+        raise SystemExit(exit_code)
+    return args
 
 
 def _validate_output_paths(comm, raw_path, summary_path, root):
@@ -180,31 +239,27 @@ def _write_csv(path, fields, rows):
         writer.writerows(rows)
 
 
-def run_diagnostic(comm, particle_count=20_000, repetitions=5, warmups=1,
-                   seed=1729, theta=0.5, epsilon=0.01, G=1.0,
+def run_diagnostic(comm, particle_count=None, repetitions=5, warmups=1,
+                   seed=None, theta=0.5, epsilon=0.01, G=1.0,
                    raw_output="benchmarks/results/mpi_diagnostic_raw.csv",
                    summary_output="benchmarks/results/mpi_diagnostic_summary.csv",
-                   root=0, remote_method="tree"):
+                   root=0, remote_method="tree", *, input_path=None):
     process_count = comm.Get_size()
     rank = comm.Get_rank()
-    if particle_count <= 0 or repetitions <= 0 or warmups < 0:
-        raise ValueError("N y repeticiones deben ser positivos; warmups no negativo.")
-    if not 0 <= root < process_count:
-        raise ValueError("root debe ser un rango MPI válido.")
-    if remote_method not in ("tree", "flat"):
-        raise ValueError("remote_method debe ser 'tree' o 'flat'.")
+    error = None
+    try:
+        if (particle_count is not None and particle_count <= 0) or repetitions <= 0 or warmups < 0:
+            raise ValueError("N y repeticiones deben ser positivos; warmups no negativo.")
+        if not 0 <= root < process_count:
+            raise ValueError("root debe ser un rango MPI válido.")
+        if remote_method not in ("tree", "flat"):
+            raise ValueError("remote_method debe ser 'tree' o 'flat'.")
+    except (TypeError, ValueError) as caught:
+        error = caught
+    _sync_error(comm, error, "configuración diagnóstica")
     _validate_output_paths(comm, raw_output, summary_output, root)
 
-    state = None
-    generation_error = None
-    if rank == root:
-        try:
-            state = generate_particles(particle_count, seed)
-        except Exception as error:
-            generation_error = (type(error).__name__, str(error))
-    generation_error = comm.bcast(generation_error, root=root)
-    if generation_error is not None:
-        raise RuntimeError(f"No se pudieron generar las partículas: {generation_error}")
+    state, particle_count, input_metadata = _diagnostic_input(comm, particle_count, seed, input_path, root)
 
     timestamp = comm.bcast(_metadata() if rank == root else None, root=root)
     phases = PHASES + tuple(
@@ -214,13 +269,13 @@ def run_diagnostic(comm, particle_count=20_000, repetitions=5, warmups=1,
     raw_fields = RAW_FIELDS + tuple(
         f"let_construction_receiver_{receiver}_seconds"
         for receiver in range(process_count)
-    )
+    ) + INPUT_FIELDS
     summary_fields = SUMMARY_FIELDS + tuple(
         field
         for receiver in range(process_count)
         for field in (f"let_construction_receiver_{receiver}_max_seconds",
                       f"let_construction_receiver_{receiver}_mean_seconds")
-    )
+    ) + INPUT_FIELDS
     raw_rows = []
     summary_rows = []
     for repetition in range(-warmups, repetitions):
@@ -254,7 +309,7 @@ def run_diagnostic(comm, particle_count=20_000, repetitions=5, warmups=1,
             "theta": theta,
             "epsilon": epsilon,
             "G": G,
-            "seed": seed,
+            **input_metadata,
             "remote_method": remote_method,
             **timestamp,
         }
@@ -326,10 +381,11 @@ def run_diagnostic(comm, particle_count=20_000, repetitions=5, warmups=1,
 
 def _parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--particles", type=int, default=20_000)
+    parser.add_argument("--particles", type=int, help="N generado o N esperado con --input.")
+    parser.add_argument("--input", type=Path, help="Archivo de partículas de siete columnas.")
     parser.add_argument("--repetitions", type=int, default=5)
     parser.add_argument("--warmups", type=int, default=1)
-    parser.add_argument("--seed", type=int, default=1729)
+    parser.add_argument("--seed", type=int, help="Semilla de generación (por defecto: 1729).")
     parser.add_argument("--theta", type=float, default=0.5)
     parser.add_argument("--epsilon", type=float, default=0.01)
     parser.add_argument("--G", type=float, default=1.0)
@@ -341,21 +397,19 @@ def _parse_args(argv=None):
 
 
 def main(argv=None):
-    args = _parse_args(argv)
-    run_diagnostic(
-        MPI.COMM_WORLD,
-        particle_count=args.particles,
-        repetitions=args.repetitions,
-        warmups=args.warmups,
-        seed=args.seed,
-        theta=args.theta,
-        epsilon=args.epsilon,
-        G=args.G,
-        raw_output=args.raw_output,
-        summary_output=args.summary_output,
-        root=args.root,
-        remote_method=args.remote_method,
-    )
+    comm = MPI.COMM_WORLD
+    args = _collective_args(comm, _parse_args, argv)
+    try:
+        run_diagnostic(
+            comm, particle_count=args.particles, repetitions=args.repetitions,
+            warmups=args.warmups, seed=args.seed, theta=args.theta, epsilon=args.epsilon,
+            G=args.G, raw_output=args.raw_output, summary_output=args.summary_output,
+            root=args.root, remote_method=args.remote_method, input_path=args.input,
+        )
+    except (OSError, TypeError, ValueError, RuntimeError, OverflowError) as error:
+        if comm.Get_rank() == 0:
+            print(f"Diagnóstico MPI falló: {error}", file=sys.stderr)
+        raise SystemExit(1) from error
 
 
 if __name__ == "__main__":

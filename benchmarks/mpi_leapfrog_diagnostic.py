@@ -24,8 +24,8 @@ from pathlib import Path
 
 from mpi4py import MPI
 
-from benchmarks.mpi_runner import _hardware_metadata
-from benchmarks.runner import generate_particles
+from benchmarks.mpi_diagnostic import INPUT_FIELDS, _collective_args, _diagnostic_input
+from benchmarks.mpi_runner import _hardware_metadata, _sync_error
 from mpi.diagnostics import MPIDiagnostics
 from mpi.leapfrog import (
     _DEFAULT_MAX_AABB_ASPECT_RATIO,
@@ -77,6 +77,10 @@ PHASES = (
     "remote_record_evaluation",
     "remote_tree_traversal",
     "kick_final",
+    "let_pack",
+    "mpi_buffer_preparation",
+    "mpi_exchange",
+    "let_reconstruction_validation",
 )
 
 BASE_METRICS = (
@@ -206,7 +210,7 @@ def raw_fields(process_count):
     return (*METADATA_FIELDS, "repetition", "rank", "step", "step_kind",
             "particles_before", "particles_after", "step_total_seconds",
             *(f"{phase}_seconds" for phase in _phases(process_count)), *BASE_METRICS,
-            *_migration_vector_fields(process_count))
+            *_migration_vector_fields(process_count), *INPUT_FIELDS)
 
 
 def summary_fields(process_count):
@@ -231,7 +235,7 @@ def summary_fields(process_count):
             *(f"{phase}_mean_seconds" for phase in _phases(process_count)),
             *(f"{metric}_total" for metric in metric_totals),
             *JSON_METRICS, *STRING_METRICS,
-            *REPLICATED_NUMERIC_METRICS, *vector_totals)
+            *REPLICATED_NUMERIC_METRICS, *vector_totals, *INPUT_FIELDS)
 
 
 def build_csv_rows(step_records_by_rank, *, particle_count, process_count,
@@ -443,7 +447,7 @@ def run_diagnostic_trial(comm, state, particle_count, *, dt, theta, G, epsilon,
     return gathered_records
 
 
-def run_diagnostic(comm, *, particle_count=20_000, seed=1729, theta=0.5,
+def run_diagnostic(comm, *, particle_count=None, seed=None, theta=0.5,
                    epsilon=0.01, G=1.0, dt=0.01, steps=100,
                    repetitions=5, warmups=1, root=0,
                    partition_mode="count",
@@ -451,11 +455,12 @@ def run_diagnostic(comm, *, particle_count=20_000, seed=1729, theta=0.5,
                    max_aabb_aspect_ratio=_DEFAULT_MAX_AABB_ASPECT_RATIO,
                    morton_interval_bits=None, morton_samples_per_interval=8,
                    raw_output="benchmarks/results/mpi_leapfrog_diag_raw.csv",
-                   summary_output="benchmarks/results/mpi_leapfrog_diag_summary.csv"):
+                   summary_output="benchmarks/results/mpi_leapfrog_diag_summary.csv",
+                   input_path=None):
     rank, process_count = comm.Get_rank(), comm.Get_size()
     local_error = None
     try:
-        if particle_count <= 0 or repetitions <= 0 or warmups < 0 or steps < 0:
+        if (particle_count is not None and particle_count <= 0) or repetitions <= 0 or warmups < 0 or steps < 0:
             raise ValueError("N/repeticiones deben ser positivos; warmups y steps no negativos.")
         if not 0 <= root < process_count:
             raise ValueError("root debe ser un rango MPI válido.")
@@ -473,23 +478,11 @@ def run_diagnostic(comm, *, particle_count=20_000, seed=1729, theta=0.5,
             else (MortonCostConfig() if partition_mode == "weighted_regularized" else None)
         )
     except Exception as error:
-        local_error = (type(error).__name__, str(error))
-    errors = comm.allgather(local_error)
-    first_error = next((item for item in errors if item is not None), None)
-    if first_error is not None:
-        raise ValueError(f"Configuración diagnóstica inválida: {first_error}")
+        local_error = error
+    _sync_error(comm, local_error, "configuración diagnóstica")
     _validate_output_paths(comm, raw_output, summary_output, root)
 
-    state = None
-    generation_error = None
-    if rank == root:
-        try:
-            state = generate_particles(particle_count, seed)
-        except Exception as error:
-            generation_error = (type(error).__name__, str(error))
-    generation_error = comm.bcast(generation_error, root=root)
-    if generation_error is not None:
-        raise RuntimeError(f"No se pudieron generar las partículas iniciales: {generation_error}")
+    state, particle_count, input_metadata = _diagnostic_input(comm, particle_count, seed, input_path, root)
     metadata = None
     if rank == root:
         metadata = {
@@ -501,7 +494,7 @@ def run_diagnostic(comm, *, particle_count=20_000, seed=1729, theta=0.5,
         }
     metadata = comm.bcast(metadata, root=root)
     parameters = {
-        "seed": seed, "theta": theta, "epsilon": epsilon,
+        **input_metadata, "theta": theta, "epsilon": epsilon,
         "G": G, "dt": dt, "steps": steps,
         "partition_mode": partition_mode,
         "max_aabb_volume_ratio": max_aabb_volume_ratio,
@@ -546,8 +539,9 @@ def run_diagnostic(comm, *, particle_count=20_000, seed=1729, theta=0.5,
 
 def _parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--particles", type=int, default=20_000)
-    parser.add_argument("--seed", type=int, default=1729)
+    parser.add_argument("--particles", type=int, help="N generado o N esperado con --input.")
+    parser.add_argument("--input", type=Path, help="Archivo de partículas de siete columnas.")
+    parser.add_argument("--seed", type=int, help="Semilla de generación (por defecto: 1729).")
     parser.add_argument("--theta", type=float, default=0.5)
     parser.add_argument("--epsilon", type=float, default=0.01)
     parser.add_argument("--G", type=float, default=1.0)
@@ -574,10 +568,11 @@ def _parse_args(argv=None):
 
 
 def main(argv=None):
-    args = _parse_args(argv)
+    comm = MPI.COMM_WORLD
+    args = _collective_args(comm, _parse_args, argv)
     try:
         run_diagnostic(
-            MPI.COMM_WORLD,
+            comm,
             particle_count=args.particles,
             seed=args.seed,
             theta=args.theta,
@@ -595,9 +590,10 @@ def main(argv=None):
             morton_samples_per_interval=args.morton_samples_per_interval,
             raw_output=args.raw_output,
             summary_output=args.summary_output,
+            input_path=args.input,
         )
     except (OSError, TypeError, ValueError, RuntimeError) as error:
-        if MPI.COMM_WORLD.Get_rank() == args.root:
+        if comm.Get_rank() == 0:
             print(f"Diagnóstico Leapfrog MPI falló: {error}", file=sys.stderr)
         raise SystemExit(1) from error
 

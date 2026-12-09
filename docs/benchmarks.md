@@ -197,10 +197,53 @@ mpirun -n 2 python3 -B -m benchmarks.mpi_runner \
 
 `--sizes` es opcional con un archivo y admite un único N coincidente. `--seed` se reserva para generación interna. Ambos CSV registran el N real y añaden `input_source` e `input_path` al final. El campo `seed` queda vacío para `file`. Con `--sequential-csv`, una referencia externa debe corresponder a la misma ruta y a los mismos parámetros. Conserva el archivo original para reproducir la comparación.
 
-Las pruebas focalizadas del runner pueden ejecutarse con `mpirun -n 1 python3 -B -m unittest tests.test_mpi_benchmarks -v` y con `-n 2`. Con `-n 3`, el caso externo de dos partículas comprueba además la ejecución con un rank vacío. Los ejecutores diagnósticos conservan sus interfaces orientadas a medir fases.
+Las pruebas focalizadas del runner pueden ejecutarse con `mpirun -n 1 python3 -B -m unittest tests.test_mpi_benchmarks -v` y con `-n 2`. Con `-n 3`, el caso externo de dos partículas comprueba además la ejecución con un rank vacío.
 
 Para diagnóstico instrumentado de la distribución y migración, `benchmarks.mpi_leapfrog_diagnostic` acepta `--particles`, `--partition-mode count|weighted|weighted_regularized`, `--repetitions`, `--warmups`, `--seed`, `--theta`, `--epsilon`, `--G`, `--dt`, `--steps`, `--root`, `--raw-output` y `--summary-output`. Los valores geométricos y parámetros Morton opcionales se muestran con `--help`. Estas mediciones incluyen instrumentación y deben analizarse aparte del runner end-to-end.
 
 La herramienta `benchmarks.mpi_diagnostic` mide aceleraciones con `--particles`, `--repetitions`, `--warmups`, `--seed`, `--theta`, `--epsilon`, `--G`, `--root`, `--remote-method flat|tree`, `--raw-output` y `--summary-output`. Todas las herramientas MPI rechazan archivos de salida existentes, así que usar una ruta única para cada ejecución.
+
+Ambos diagnósticos aceptan `--input` y leen el archivo de siete columnas
+una vez en el rank 0, antes de medir. Con archivo, `--particles` es opcional
+y debe coincidir con el N real si se indica. `--seed` se reserva para
+generación interna y `--root` debe ser 0 con `--input`. Sin archivo se
+mantienen la generación uniforme, N=20 000 y semilla 1729 por defecto,
+así como la posibilidad de elegir el rank raíz.
+
+```bash
+PY=${MPI_PYTHON:-python3}
+MPIEXEC=${MPIEXEC:-mpirun}
+out="$(mktemp -d)"
+"$PY" -B -m python.sequential.distributions --distribution asymmetric \
+  --n 9 --seed 1729 --output "$out/asymmetric.txt"
+
+"$MPIEXEC" -n 2 "$PY" -B -m benchmarks.mpi_diagnostic \
+  --input "$out/asymmetric.txt" --theta 0.5 --epsilon 0.01 --G 1 \
+  --warmups 0 --repetitions 1 \
+  --raw-output "$out/forces-raw.csv" --summary-output "$out/forces-summary.csv"
+
+"$MPIEXEC" -n 2 "$PY" -B -m benchmarks.mpi_leapfrog_diagnostic \
+  --input "$out/asymmetric.txt" --particles 9 --theta 0.5 --epsilon 0.01 --G 1 \
+  --dt 0.00125 --steps 2 --partition-mode count --warmups 0 --repetitions 1 \
+  --raw-output "$out/leapfrog-raw.csv" --summary-output "$out/leapfrog-summary.csv"
+```
+
+Los CSV raw y summary añaden `input_source` (`file` o `generated`),
+`input_path` y `state_sha256`. El SHA-256 se calcula sobre el estado
+en su orden de entrada, serializado en siete columnas con 17 cifras significativas y
+saltos LF, igual que en la validación física. Los archivos externos dejan
+`seed` vacío. Las entradas generadas registran su semilla y dejan
+`input_path` vacío.
+
+El diagnóstico Leapfrog ahora exporta `let_pack`, `mpi_buffer_preparation`,
+`mpi_exchange` y `let_reconstruction_validation` con sufijo `_seconds`
+en raw y `_max_seconds` y `_mean_seconds` en summary. Estas subfases están
+incluidas en `initial_acceleration_calculation` en el paso 0 y en
+`acceleration_calculation` en los pasos KDK. Para un desglose, usa la fase
+contenedora o sus subfases, evitando sumar ambas. Lo mismo aplica a
+`morton_migration_total` y sus fases de migración, incluidos los
+intercambios, que a su vez contienen preparación, colectivas y
+reconstrucción. El tiempo de una colectiva bloqueante incluye la posible
+espera de otros ranks.
 
 En los diagnósticos RemoteOctree, `remote_force_evaluations` cuenta evaluaciones gravitacionales reales de interacciones aceptadas. `remote_force_evaluations_by_owner` distribuye un crédito total de 1 por evaluación entre los `owner_ranks` con masa positiva representados por la interacción; la atribución es igualitaria, no ponderada por masa. Para un agregado compartido el crédito es fraccionario. Por ello, la suma por propietario coincide con el total global salvo redondeo de punto flotante. `remote_shared_aggregate_evaluations_by_owner` aplica la misma atribución fraccionaria, pero solo a los nodos agregados que contienen fuentes de varios rangos. Son créditos de carga estimada, no el número de evaluaciones independientes de partículas de cada rango. Las partículas de masa cero se conservan en el árbol y su cobertura, pero no reciben crédito de evaluación gravitacional.
