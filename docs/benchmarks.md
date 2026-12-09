@@ -188,6 +188,60 @@ retornos existentes y agregación en el padre. Los CSV se escriben después
 de medir. El CSV agregado de una ejecución instrumentada incluye su
 sobrecoste. Para medir rendimiento base, ejecutar sin `--worker-output`.
 
+## Piloto global CPU con distribuciones adversariales
+
+Desde la raíz, selecciona un Python con `mpi4py` compatible con el lanzador:
+
+```bash
+export MPI_PYTHON=python3
+export MPIEXEC=mpirun
+bash benchmarks/run_adversarial_performance.sh --smoke
+bash benchmarks/run_adversarial_performance.sh
+```
+
+`--smoke` usa N=16 y una repetición para verificar interfaces y archivos.
+El piloto usa N=1024 y tres repeticiones. Ambos ejecutan Leapfrog con
+`G=1`, `theta=0.5`, `epsilon=0.01`, `dt=0.00125` y dos pasos. El script
+recompila `bh_benchmark` con GCC 16 antes de medir. `BH_CC` permite elegir
+otro ejecutable GCC cuando sea necesario. Las mediciones globales tienen
+los diagnósticos por trabajador desactivados.
+
+El script genera un archivo por distribución con semilla 1729 y lo
+reutiliza en todos los backends. Cada distribución corresponde a una
+ejecución de `benchmarks.runner` con `--processes 1 2 --block-size 128`,
+dos lanzamientos MPI con uno y dos ranks, y dos ejecuciones OpenMP con
+uno y dos hilos solicitados. La fila secuencial del runner Python cubre
+la configuración secuencial y sirve de referencia a ambos tamaños del
+pool. MPI usa la partición `count` del runner principal y cero warmups.
+OpenMP usa `static` y un límite de dos hilos. En total son 20 invocaciones
+de runners para 28 configuraciones. Con tres repeticiones se miden 84
+integraciones. Dentro del smoke, el bloque de 128 supera a N y puede dejar
+procesos multiprocessing sin objetivos durante una evaluación.
+
+Cada corrida crea un directorio único `smoke.*` o `pilot.*` bajo
+`benchmarks/results/adversarial_performance/`. Contiene `inputs/`,
+`inputs.sha256`, `csv/` con los 28 CSV nativos, `commands.sh` con las
+invocaciones registradas, `campaign.log` con su salida, `campaign.sh` con
+el script utilizado, `environment.json` y `verification.json`. Los
+metadatos incluyen intérprete, lanzador MPI, compilador, sistema,
+arquitectura, núcleos y commit de Git, más el estado de los archivos
+versionados. Ante un error se conserva el directorio parcial. Al terminar
+con éxito, se verifica la cobertura y se crea un ZIP junto al directorio.
+
+| Backend | Tiempo de integración en segundos | Alcance y comprobación |
+|---|---|---|
+| Secuencial y multiprocessing | `integration_total_median_seconds` en `*-python.csv` | Mediana de la llamada al integrador. Multiprocessing incluye el ciclo de vida del pool. `repetitions` identifica cuántas muestras se agregaron. |
+| MPI | `median_max_seconds` en `*-mpi-p*-summary.csv` | Mediana del máximo por repetición, reconstruible con el CSV raw por rank. Incluye distribución, migración y comunicaciones dentro de la llamada. |
+| OpenMP | Mediana de `integration_seconds` en `*-openmp-p*.csv` | Una fila por repetición. Se compara la integración completa. `energy_seconds` registra cálculos fuera de ese intervalo. |
+
+Las mediciones excluyen la generación y la carga del archivo. La
+verificación comprueba las filas agregadas de Python, las repeticiones y
+ranks de MPI, y las repeticiones y códigos de estado de OpenMP. En el
+modo global, `threads_used` de OpenMP refleja el valor solicitado por el
+runner y carece de una medición independiente del equipo efectivo.
+Interpreta las diferencias de tiempo teniendo en cuenta los alcances de
+cada implementación y el coste fijo de ejecución, especialmente en smoke.
+
 ## Qué se mide
 
 Para aceleraciones, la fila secuencial mide construcción del Octree más recorrido Barnes-Hut; el CSV también separa ambas fases. En multiprocessing, la medición end-to-end suma creación del pool y segmentos compartidos, cálculo (`compute`, que incluye la copia de posiciones/masas, construcción local del árbol por worker y recorrido) y cierre del pool. El CSV informa las medianas de esas fases por separado además del total. Las fases se toman en la misma ejecución de cada repetición. El tiempo de cálculo secuencial es solo recorrido; el paralelo incluye la construcción local de árboles, de modo que el total end-to-end es la comparación principal.
