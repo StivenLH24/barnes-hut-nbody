@@ -1,0 +1,4 @@
+backend,workers,median_integration_seconds,internal_speedup,parallel_efficiency
+mpi,8,19655.676968,,
+openmp,1,23.543761,1.0,1.0
+openmp,8,4.904057,4.800874255743765,0.6001092819679706
