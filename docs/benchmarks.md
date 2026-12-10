@@ -342,7 +342,7 @@ mpirun -n 2 python3 -B -m benchmarks.mpi_runner \
   --raw-output /tmp/bh-mpi-external-raw.csv --summary-output /tmp/bh-mpi-external-summary.csv
 ```
 
-`--sizes` es opcional con un archivo y admite un único N coincidente. `--seed` se reserva para generación interna. Ambos CSV registran el N real y añaden `input_source` e `input_path` al final. El campo `seed` queda vacío para `file`. Con `--sequential-csv`, una referencia externa debe corresponder a la misma ruta y a los mismos parámetros. Conserva el archivo original para reproducir la comparación.
+`--sizes` es opcional con un archivo y admite un único N coincidente. `--seed` se reserva para generación interna. Ambos CSV registran el N real, `input_source` e `input_path`. El campo `seed` queda vacío para `file`. Con `--sequential-csv`, una referencia externa debe corresponder a la misma ruta y a los mismos parámetros. Conserva el archivo original para reproducir la comparación.
 
 Las pruebas focalizadas del runner pueden ejecutarse con `mpirun -n 1 python3 -B -m unittest tests.test_mpi_benchmarks -v` y con `-n 2`. Con `-n 3`, el caso externo de dos partículas comprueba además la ejecución con un rank vacío.
 
@@ -381,6 +381,52 @@ en su orden de entrada, serializado en siete columnas con 17 cifras significativ
 saltos LF, igual que en la validación física. Los archivos externos dejan
 `seed` vacío. Las entradas generadas registran su semilla y dejan
 `input_path` vacío.
+
+### Comparación A/B del kernel remoto MPI
+
+Los tres ejecutores MPI aceptan `--remote-kernel baseline|precomputed`.
+Omitir la opción selecciona `baseline`. Los CSV raw y summary añaden
+`remote_kernel` como última columna. En el diagnóstico de aceleraciones,
+`precomputed` requiere `--remote-method tree`.
+
+La ruta experimental calcula `log(G)` una vez por evaluación de fuerzas y
+`log(G) + log(masa)` una vez por entrada positiva del plan remoto. Conserva
+un término por entrada hasta terminar la evaluación. `log(float_max)` se
+calcula al cargar el módulo y `3 * log(distancia suavizada)` una vez por
+interacción. Los prefactores se miden dentro de
+`remote_interaction_plan_build_seconds` y su uso dentro de
+`remote_interaction_evaluation_seconds`. Compara ambas fases juntas cuando
+quieras incluir el coste de preparación. Los CSV del runner principal
+permiten comparar el tiempo global con las mismas condiciones de ejecución.
+Con un rank no hay fuentes remotas de otros ranks.
+
+Ejemplo reproducible con la misma entrada y dos ranks para cada par:
+
+```bash
+(
+  set -e
+  PY=${MPI_PYTHON:-python3}
+  MPIEXEC=${MPIEXEC:-mpirun}
+  out="$(mktemp -d)"
+  "$PY" -B -m python.sequential.distributions --distribution asymmetric \
+    --n 12 --seed 1729 --output "$out/input.txt"
+  for kernel in baseline precomputed; do
+    for runner in mpi_runner mpi_diagnostic mpi_leapfrog_diagnostic; do
+      case "$runner" in
+        mpi_runner) extra=(--workload integration --dt 0.00125 --steps 2) ;;
+        mpi_diagnostic) extra=(--remote-method tree) ;;
+        mpi_leapfrog_diagnostic) extra=(--partition-mode count --dt 0.00125 --steps 2) ;;
+      esac
+      "$MPIEXEC" -n 2 "$PY" -B -m "benchmarks.$runner" "${extra[@]}" \
+        --input "$out/input.txt" --remote-kernel "$kernel" \
+        --theta 0.5 --epsilon 0.01 --G 1 --warmups 0 --repetitions 1 \
+        --raw-output "$out/$runner-$kernel-raw.csv" \
+        --summary-output "$out/$runner-$kernel-summary.csv"
+    done
+  done
+  printf '%s\n' "$out"
+)
+```
 
 El diagnóstico Leapfrog ahora exporta `let_pack`, `mpi_buffer_preparation`,
 `mpi_exchange` y `let_reconstruction_validation` con sufijo `_seconds`

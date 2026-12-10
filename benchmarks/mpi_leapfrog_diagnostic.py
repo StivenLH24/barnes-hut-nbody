@@ -25,6 +25,7 @@ from pathlib import Path
 from mpi4py import MPI
 
 from benchmarks.mpi_diagnostic import INPUT_FIELDS, _collective_args, _diagnostic_input
+from mpi.remote_octree import REMOTE_KERNELS, validate_remote_kernel
 from benchmarks.mpi_runner import _hardware_metadata, _sync_error
 from mpi.diagnostics import MPIDiagnostics
 from mpi.leapfrog import (
@@ -210,7 +211,7 @@ def raw_fields(process_count):
     return (*METADATA_FIELDS, "repetition", "rank", "step", "step_kind",
             "particles_before", "particles_after", "step_total_seconds",
             *(f"{phase}_seconds" for phase in _phases(process_count)), *BASE_METRICS,
-            *_migration_vector_fields(process_count), *INPUT_FIELDS)
+            *_migration_vector_fields(process_count), *INPUT_FIELDS, "remote_kernel")
 
 
 def summary_fields(process_count):
@@ -235,7 +236,7 @@ def summary_fields(process_count):
             *(f"{phase}_mean_seconds" for phase in _phases(process_count)),
             *(f"{metric}_total" for metric in metric_totals),
             *JSON_METRICS, *STRING_METRICS,
-            *REPLICATED_NUMERIC_METRICS, *vector_totals, *INPUT_FIELDS)
+            *REPLICATED_NUMERIC_METRICS, *vector_totals, *INPUT_FIELDS, "remote_kernel")
 
 
 def build_csv_rows(step_records_by_rank, *, particle_count, process_count,
@@ -256,6 +257,7 @@ def build_csv_rows(step_records_by_rank, *, particle_count, process_count,
         "N": particle_count,
         "processes": process_count,
         "repetition": repetition,
+        "remote_kernel": "baseline",
         **parameters,
         **metadata,
     }
@@ -420,7 +422,8 @@ def run_diagnostic_trial(comm, state, particle_count, *, dt, theta, G, epsilon,
                          steps, root=0, morton_cost_config=None,
                          partition_mode="count",
                          max_aabb_volume_ratio=_DEFAULT_MAX_AABB_VOLUME_RATIO,
-                         max_aabb_aspect_ratio=_DEFAULT_MAX_AABB_ASPECT_RATIO):
+                         max_aabb_aspect_ratio=_DEFAULT_MAX_AABB_ASPECT_RATIO,
+                         remote_kernel="baseline"):
     diagnostics = MPIDiagnostics(morton_cost_config=morton_cost_config)
     local_block = integrate(
         comm,
@@ -428,7 +431,7 @@ def run_diagnostic_trial(comm, state, particle_count, *, dt, theta, G, epsilon,
         dt=dt, steps=steps, theta=theta, G=G, epsilon=epsilon,
         root=root, diagnostics=diagnostics, partition_mode=partition_mode,
         max_aabb_volume_ratio=max_aabb_volume_ratio,
-        max_aabb_aspect_ratio=max_aabb_aspect_ratio,
+        max_aabb_aspect_ratio=max_aabb_aspect_ratio, remote_kernel=remote_kernel,
     )
     for step_record in diagnostics.step_records:
         metrics = step_record["metrics"]
@@ -456,10 +459,11 @@ def run_diagnostic(comm, *, particle_count=None, seed=None, theta=0.5,
                    morton_interval_bits=None, morton_samples_per_interval=8,
                    raw_output="benchmarks/results/mpi_leapfrog_diag_raw.csv",
                    summary_output="benchmarks/results/mpi_leapfrog_diag_summary.csv",
-                   input_path=None):
+                   input_path=None, remote_kernel="baseline"):
     rank, process_count = comm.Get_rank(), comm.Get_size()
     local_error = None
     try:
+        validate_remote_kernel(remote_kernel)
         if (particle_count is not None and particle_count <= 0) or repetitions <= 0 or warmups < 0 or steps < 0:
             raise ValueError("N/repeticiones deben ser positivos; warmups y steps no negativos.")
         if not 0 <= root < process_count:
@@ -495,7 +499,7 @@ def run_diagnostic(comm, *, particle_count=None, seed=None, theta=0.5,
     metadata = comm.bcast(metadata, root=root)
     parameters = {
         **input_metadata, "theta": theta, "epsilon": epsilon,
-        "G": G, "dt": dt, "steps": steps,
+        "G": G, "dt": dt, "steps": steps, "remote_kernel": remote_kernel,
         "partition_mode": partition_mode,
         "max_aabb_volume_ratio": max_aabb_volume_ratio,
         "max_aabb_aspect_ratio": max_aabb_aspect_ratio,
@@ -511,7 +515,7 @@ def run_diagnostic(comm, *, particle_count=None, seed=None, theta=0.5,
             morton_cost_config=morton_cost_config,
             partition_mode=partition_mode,
             max_aabb_volume_ratio=max_aabb_volume_ratio,
-            max_aabb_aspect_ratio=max_aabb_aspect_ratio,
+            max_aabb_aspect_ratio=max_aabb_aspect_ratio, remote_kernel=remote_kernel,
         )
         if rank != root or repetition < 0:
             continue
@@ -562,6 +566,8 @@ def _parse_args(argv=None):
     parser.add_argument("--morton-interval-bits", type=int, default=None,
                         help="Activa estimación por 2**bits intervalos Morton (0..12).")
     parser.add_argument("--morton-samples-per-interval", type=int, default=8)
+    parser.add_argument("--remote-kernel", choices=REMOTE_KERNELS, default="baseline",
+                        help="Kernel remoto del plan MPI (por defecto: baseline).")
     parser.add_argument("--raw-output", required=True)
     parser.add_argument("--summary-output", required=True)
     return parser.parse_args(argv)
@@ -590,7 +596,7 @@ def main(argv=None):
             morton_samples_per_interval=args.morton_samples_per_interval,
             raw_output=args.raw_output,
             summary_output=args.summary_output,
-            input_path=args.input,
+            input_path=args.input, remote_kernel=args.remote_kernel,
         )
     except (OSError, TypeError, ValueError, RuntimeError) as error:
         if comm.Get_rank() == 0:

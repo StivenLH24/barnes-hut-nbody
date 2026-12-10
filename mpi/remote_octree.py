@@ -7,15 +7,64 @@ soportes descendientes con una caja cúbica conservadora.
 """
 
 from dataclasses import dataclass, field
+from itertools import repeat
 import math
 from numbers import Real
+import sys
 
 from mpi.let import AggregateNodeRecord, ParticleRecord
 from python.sequential.barnes_hut import (
+    _log_softened_distance,
     _node_is_accepted,
     _source_components,
     _validate_parameter,
 )
+
+
+REMOTE_KERNELS = ("baseline", "precomputed")
+_LOG_FLOAT_MAX = math.log(sys.float_info.max)
+
+
+def validate_remote_kernel(remote_kernel, remote_method="tree"):
+    if remote_kernel not in REMOTE_KERNELS:
+        raise ValueError("remote_kernel debe ser 'baseline' o 'precomputed'.")
+    if remote_kernel == "precomputed" and remote_method != "tree":
+        raise ValueError("remote_kernel='precomputed' requiere remote_method='tree'.")
+
+
+def _source_components_precomputed(target_position, source_position, source_mass,
+                                   log_prefactor, epsilon):
+    displacement = tuple(
+        source_position[axis] - target_position[axis] for axis in range(3)
+    )
+    if any(not math.isfinite(value) for value in displacement):
+        raise ValueError("La separación entre partículas no es representable como float finito.")
+    triple_log_distance = 3.0 * _log_softened_distance(*displacement, epsilon)
+    values = []
+    for component in displacement:
+        if component == 0.0 or source_mass == 0.0:
+            values.append(0.0)
+            continue
+        log_magnitude = log_prefactor + math.log(abs(component)) - triple_log_distance
+        if log_magnitude > _LOG_FLOAT_MAX:
+            raise ValueError("La aceleración calculada no cabe en un float finito.")
+        try:
+            magnitude = math.exp(log_magnitude)
+        except OverflowError as error:
+            raise ValueError("La aceleración calculada no cabe en un float finito.") from error
+        if not math.isfinite(magnitude):
+            raise ValueError("La aceleración calculada no es finita.")
+        values.append(math.copysign(magnitude, component))
+    return tuple(values)
+
+
+def prepare_log_prefactors(plan, G):
+    """Calcula términos para este plan y G sin modificar las interacciones."""
+    log_g = math.log(G)
+    return tuple(
+        log_g + math.log(source.mass) if source.mass != 0.0 else None
+        for source in plan.interactions
+    )
 
 
 def _record_geometry(record):
@@ -332,7 +381,8 @@ class RemoteOctree:
         )
 
     @staticmethod
-    def _evaluate_particle(record, target_id, target_position, G, epsilon, stats):
+    def _evaluate_particle(record, target_id, target_position, G, epsilon, stats,
+                           source_components=_source_components):
         if stats is not None:
             stats.individual_records_evaluated += 1
         if record.global_id == target_id or record.mass == 0.0:
@@ -340,10 +390,11 @@ class RemoteOctree:
         if stats is not None:
             stats.force_evaluations += 1
             stats.record_owner_evaluation((record.owner_rank,))
-        return _source_components(target_position, record.position, record.mass, G, epsilon)
+        return source_components(target_position, record.position, record.mass, G, epsilon)
 
     @staticmethod
-    def _evaluate_aggregate(record, target_position, theta, G, epsilon, stats):
+    def _evaluate_aggregate(record, target_position, theta, G, epsilon, stats,
+                            source_components=_source_components):
         if not _node_is_accepted(record, target_position, theta):
             raise ValueError(
                 "Un agregado LET recibido no satisface el criterio para el objetivo."
@@ -352,7 +403,7 @@ class RemoteOctree:
             stats.aggregates_accepted += 1
             stats.force_evaluations += 1
             stats.record_owner_evaluation((record.owner_rank,))
-        return _source_components(
+        return source_components(
             target_position, record.center_of_mass, record.mass, G, epsilon
         )
 
@@ -449,7 +500,7 @@ class RemoteOctree:
         return acceleration
 
     def evaluate_interactions(self, plan, target_id, target_position, G=1.0,
-                              epsilon=0.01, stats=None):
+                              epsilon=0.01, stats=None, *, log_prefactors=None):
         """Evalúa el plan reutilizable para un objetivo dentro de su AABB."""
         if not isinstance(plan, RemoteInteractionPlan):
             raise TypeError("plan debe ser RemoteInteractionPlan.")
@@ -473,11 +524,18 @@ class RemoteOctree:
             raise ValueError("El objetivo debe pertenecer al AABB usado para preparar el plan.")
 
         component_terms = [[], [], []]
-        for interaction in plan.interactions:
+        # El cuarto argumento del kernel es G en baseline y log(G) + log(masa)
+        # en la ruta experimental. Ambos recorren el mismo plan en el mismo orden.
+        source_components = _source_components
+        source_parameters = repeat(G, len(plan.interactions))
+        if log_prefactors is not None:
+            source_components = _source_components_precomputed
+            source_parameters = log_prefactors
+        for interaction, source_parameter in zip(plan.interactions, source_parameters, strict=True):
             if isinstance(interaction, RemoteOctreeNode):
-                values = _source_components(
+                values = source_components(
                     target_position, interaction.center_of_mass,
-                    interaction.mass, G, epsilon,
+                    interaction.mass, source_parameter, epsilon,
                 )
                 if stats is not None:
                     stats.aggregates_accepted += 1
@@ -488,11 +546,13 @@ class RemoteOctree:
                     )
             elif isinstance(interaction, ParticleRecord):
                 values = self._evaluate_particle(
-                    interaction, target_id, target_position, G, epsilon, stats
+                    interaction, target_id, target_position, source_parameter, epsilon, stats,
+                    source_components,
                 )
             elif isinstance(interaction, AggregateNodeRecord):
                 values = self._evaluate_aggregate(
-                    interaction, target_position, plan.theta, G, epsilon, stats
+                    interaction, target_position, plan.theta, source_parameter, epsilon, stats,
+                    source_components,
                 )
             else:
                 raise TypeError("El plan contiene una interacción remota desconocida.")

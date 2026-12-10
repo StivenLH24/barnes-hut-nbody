@@ -14,6 +14,7 @@ from numbers import Real
 from mpi4py import MPI
 
 from mpi.accelerations import compute_local_accelerations
+from mpi.remote_octree import validate_remote_kernel
 from mpi.morton_cost import (
     MortonCostConfig,
     choose_weighted_morton_cuts,
@@ -1078,7 +1079,7 @@ def integrate(comm, positions=None, velocities=None, masses=None, *, dt, steps,
               min_particles_per_rank=None, max_particles_per_rank=None,
               max_aabb_volume_ratio=_DEFAULT_MAX_AABB_VOLUME_RATIO,
               max_aabb_aspect_ratio=_DEFAULT_MAX_AABB_ASPECT_RATIO,
-              observer=None, observe_every=1):
+              observer=None, observe_every=1, remote_kernel="baseline"):
     """Integra por KDK y devuelve el estado Morton local de cada rango.
 
     Las entradas globales se proporcionan únicamente en ``root``. Los
@@ -1106,6 +1107,7 @@ def integrate(comm, positions=None, velocities=None, masses=None, *, dt, steps,
             raise ValueError("steps debe ser un entero no negativo.")
         if observer is not None and not callable(observer):
             raise TypeError("observer debe ser invocable.")
+        validate_remote_kernel(remote_kernel)
         if isinstance(observe_every, bool) or not isinstance(observe_every, int) or observe_every <= 0:
             raise ValueError("observe_every debe ser un entero positivo.")
         if isinstance(root, bool) or not isinstance(root, int) or not 0 <= root < comm.Get_size():
@@ -1153,7 +1155,7 @@ def integrate(comm, positions=None, velocities=None, masses=None, *, dt, steps,
         parameters = (dt, steps, theta, G, epsilon, root, partition_mode,
                       cost_signature, min_particles_per_rank,
                       max_particles_per_rank, max_aabb_volume_ratio,
-                      max_aabb_aspect_ratio, observer is not None, observe_every)
+                      max_aabb_aspect_ratio, observer is not None, observe_every, remote_kernel)
     except Exception as error:
         local_error = error
         parameters = None
@@ -1201,13 +1203,13 @@ def integrate(comm, positions=None, velocities=None, masses=None, *, dt, steps,
         with diagnostics.measure("initial_acceleration_calculation"):
             acceleration_block = compute_local_accelerations(
                 comm, tree, theta, G=G, epsilon=epsilon, diagnostics=diagnostics,
-                morton_cost_config=morton_cost_config,
+                morton_cost_config=morton_cost_config, remote_kernel=remote_kernel,
             )
         diagnostics.end_step(len(block.indices))
     else:
         acceleration_block = compute_local_accelerations(
             comm, tree, theta, G=G, epsilon=epsilon,
-            morton_cost_config=morton_cost_config,
+            morton_cost_config=morton_cost_config, remote_kernel=remote_kernel,
         )
     half_dt = 0.5 * dt
     current = (
@@ -1290,11 +1292,12 @@ def integrate(comm, positions=None, velocities=None, masses=None, *, dt, steps,
                 acceleration_block = compute_local_accelerations(
                     comm, tree, theta, G=G, epsilon=epsilon,
                     diagnostics=diagnostics, morton_cost_config=morton_cost_config,
+                    remote_kernel=remote_kernel,
                 )
         else:
             acceleration_block = compute_local_accelerations(
                 comm, tree, theta, G=G, epsilon=epsilon,
-                morton_cost_config=morton_cost_config,
+                morton_cost_config=morton_cost_config, remote_kernel=remote_kernel,
             )
         if partition_mode in ("weighted", "weighted_regularized") or diagnostics is not None:
             current = _attach_acceleration_metrics(current, acceleration_block)

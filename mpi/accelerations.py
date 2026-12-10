@@ -25,6 +25,8 @@ from mpi.remote_octree import (
     RemoteOctree,
     RemoteOctreeNode,
     RemoteTraversalStats,
+    prepare_log_prefactors,
+    validate_remote_kernel,
 )
 from python.sequential.barnes_hut import (
     _leaf_particle_indices,
@@ -114,7 +116,7 @@ def _domain_diagnostic(domain):
 def _evaluate_target(tree, local_index, target_global_id, target_position, remote_records,
                      theta, gravitational_constant, epsilon, diagnostics=None,
                      remote_method="tree", remote_octree=None, receiver_domain=None,
-                     remote_stats=None, remote_plan=None):
+                     remote_stats=None, remote_plan=None, log_prefactors=None):
     component_terms = [[], [], []]
     local_started = MPI.Wtime() if diagnostics is not None else None
     if tree.root is not None:
@@ -171,6 +173,7 @@ def _evaluate_target(tree, local_index, target_global_id, target_position, remot
                 G=gravitational_constant,
                 epsilon=epsilon,
                 stats=remote_stats,
+                log_prefactors=log_prefactors,
             )
         else:
             # Ruta anterior conservada para comparación numérica y diagnóstica.
@@ -236,7 +239,7 @@ def _evaluate_target(tree, local_index, target_global_id, target_position, remot
 
 def compute_local_accelerations(comm, tree, theta, G=1.0, epsilon=0.01,
                                 diagnostics=None, remote_method="tree",
-                                morton_cost_config=None):
+                                morton_cost_config=None, *, remote_kernel="baseline"):
     """Calcula fuerzas Barnes-Hut de los objetivos locales y devuelve sus IDs.
 
     Los árboles de los demás rangos no se recopilan. Cada rango construye para
@@ -264,6 +267,7 @@ def compute_local_accelerations(comm, tree, theta, G=1.0, epsilon=0.01,
         )
         if remote_method not in ("tree", "tree_reference", "flat"):
             raise ValueError("remote_method debe ser 'tree', 'tree_reference' o 'flat'.")
+        validate_remote_kernel(remote_kernel, remote_method)
         diagnostic_cost_config = getattr(diagnostics, "morton_cost_config", None)
         if morton_cost_config is None:
             morton_cost_config = diagnostic_cost_config
@@ -285,17 +289,17 @@ def compute_local_accelerations(comm, tree, theta, G=1.0, epsilon=0.01,
         cost_config.interval_bits, cost_config.samples_per_interval
     )
     metadata = comm.allgather((geometry, local_domain, theta, gravitational_constant,
-                               epsilon, remote_method, cost_signature))
+                               epsilon, remote_method, remote_kernel, cost_signature))
     (reference_geometry, _, reference_theta, reference_G, reference_epsilon,
-     reference_method, reference_cost_signature) = metadata[0]
+     reference_method, reference_kernel, reference_cost_signature) = metadata[0]
     if any(
         item[0] != reference_geometry
         or item[2:] != (reference_theta, reference_G, reference_epsilon,
-                        reference_method, reference_cost_signature)
+                        reference_method, reference_kernel, reference_cost_signature)
         for item in metadata
     ):
         raise ValueError(
-            "Todos los rangos deben usar la misma geometría global, theta, G y epsilon."
+            "Todos los rangos deben usar la misma geometría global y configuración de fuerzas."
         )
     receiver_domains = tuple(item[1] for item in metadata)
     if diagnostics is not None:
@@ -388,6 +392,7 @@ def compute_local_accelerations(comm, tree, theta, G=1.0, epsilon=0.01,
     remote_octree = None
     remote_stats = RemoteTraversalStats() if diagnostics is not None or cost_config is not None else None
     remote_plan = None
+    log_prefactors = None
     local_error = None
     remote_tree_seconds = 0.0
     if remote_method in ("tree", "tree_reference"):
@@ -421,6 +426,8 @@ def compute_local_accelerations(comm, tree, theta, G=1.0, epsilon=0.01,
             remote_plan = remote_octree.prepare_interactions(
                 local_domain, theta, collect_stats=diagnostics is not None
             )
+            if remote_kernel == "precomputed":
+                log_prefactors = prepare_log_prefactors(remote_plan, gravitational_constant)
         except Exception as error:
             local_error = error
         finally:
@@ -485,6 +492,7 @@ def compute_local_accelerations(comm, tree, theta, G=1.0, epsilon=0.01,
                 local_domain,
                 target_stats,
                 remote_plan,
+                log_prefactors,
             ))
             if target_stats is not remote_stats and target_interval_ids is not None:
                 bin_index = target_interval_ids[local_index]

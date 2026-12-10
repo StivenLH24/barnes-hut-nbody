@@ -22,6 +22,7 @@ from mpi4py import MPI
 
 from benchmarks.runner import generate_particles
 from mpi.accelerations import compute_local_accelerations
+from mpi.remote_octree import REMOTE_KERNELS, validate_remote_kernel
 from mpi.leapfrog import integrate as mpi_integrate
 from mpi.octree import LocalOctree
 from mpi.partition import distribute_particles
@@ -36,7 +37,7 @@ RAW_FIELDS = (
     "theta", "epsilon", "G", "seed", "dt", "steps", "python_version",
     "mpi_version", "os", "timestamp_utc", "cpu_architecture",
     "processor_identifier", "physical_cores", "logical_cores",
-    "total_memory_bytes", "input_source", "input_path",
+    "total_memory_bytes", "input_source", "input_path", "remote_kernel",
 )
 SUMMARY_FIELDS = (
     "workload", "N", "processes", "warmups", "repetitions",
@@ -44,7 +45,7 @@ SUMMARY_FIELDS = (
     "speedup", "parallel_efficiency", "theta", "epsilon", "G", "seed",
     "dt", "steps", "python_version", "mpi_version", "os", "timestamp_utc",
     "cpu_architecture", "processor_identifier", "physical_cores",
-    "logical_cores", "total_memory_bytes", "input_source", "input_path",
+    "logical_cores", "total_memory_bytes", "input_source", "input_path", "remote_kernel",
 )
 
 
@@ -64,12 +65,14 @@ class MPIBenchmarkConfig:
     steps: int = 100
     root: int = 0
     input_path: Path = None
+    remote_kernel: str = "baseline"
 
     def __post_init__(self):
         if self.sizes is None and self.input_path is None:
             object.__setattr__(self, "sizes", DEFAULT_SIZES)
 
     def validated(self, process_count):
+        validate_remote_kernel(self.remote_kernel)
         sizes = () if self.sizes is None else self.sizes
         if (self.sizes is not None and not sizes) or any(
             isinstance(size, bool) or not isinstance(size, int) or size <= 0
@@ -121,7 +124,7 @@ def _sync_error(comm, error, context):
 def _config_signature(config):
     return (config.sizes, config.workloads, config.repetitions, config.warmups,
             config.seed, config.G, config.theta, config.epsilon, config.dt,
-            config.steps, config.root, config.input_path)
+            config.steps, config.root, config.input_path, config.remote_kernel)
 
 
 def _reference_source_matches(row, config):
@@ -214,7 +217,8 @@ def _run_accelerations(comm, positions, velocities, masses, config):
             error = caught
         _sync_error(comm, error, "construcción inicial del octree local")
     result = compute_local_accelerations(
-        comm, tree, config.theta, G=config.G, epsilon=config.epsilon
+        comm, tree, config.theta, G=config.G, epsilon=config.epsilon,
+        remote_kernel=config.remote_kernel,
     )
     return result.indices, len(result.indices), result.accelerations
 
@@ -223,6 +227,7 @@ def _run_integration(comm, positions, velocities, masses, config):
     result = mpi_integrate(
         comm, positions, velocities, masses, dt=config.dt, steps=config.steps,
         theta=config.theta, G=config.G, epsilon=config.epsilon, root=config.root,
+        remote_kernel=config.remote_kernel,
     )
     return result.indices, len(result.indices), result
 
@@ -423,6 +428,7 @@ def run_mpi_benchmarks(comm, config, sequential_reference_csv=None):
     metadata.update({
         "input_source": "generated" if config.input_path is None else "file",
         "input_path": "" if config.input_path is None else str(config.input_path),
+        "remote_kernel": config.remote_kernel,
     })
     seed = config.seed if config.input_path is None else ""
 
@@ -565,6 +571,8 @@ def _parse_args(argv=None):
     parser.add_argument("--steps", type=int, default=100)
     parser.add_argument("--root", type=int, default=0)
     parser.add_argument("--sequential-csv")
+    parser.add_argument("--remote-kernel", choices=REMOTE_KERNELS, default="baseline",
+                        help="Kernel remoto del plan MPI (por defecto: baseline).")
     parser.add_argument("--raw-output", required=True)
     parser.add_argument("--summary-output", required=True)
     args = parser.parse_args(argv)
@@ -577,6 +585,7 @@ def _parse_args(argv=None):
         seed=1729 if args.seed is None else args.seed,
         G=args.G, theta=args.theta, epsilon=args.epsilon, dt=args.dt,
         steps=args.steps, root=args.root, input_path=args.input,
+        remote_kernel=args.remote_kernel,
     ), args
 
 
