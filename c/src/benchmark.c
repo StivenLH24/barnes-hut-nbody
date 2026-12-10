@@ -25,6 +25,7 @@ typedef enum {
 typedef struct {
     const char *input_path;
     const char *csv_path;
+    const char *thread_path;
     size_t expected_count;
     size_t repetitions;
     int threads;
@@ -39,6 +40,7 @@ static void bh_usage(const char *program)
         "  FILE contains BHIC 1 or seven columns: x y z vx vy vz mass\n"
         "  --dt X --steps N --theta X --epsilon X --G X\n"
         "  --threads N --schedule static|dynamic|guided\n"
+        "  --thread-output FILE (OpenMP force diagnostics)\n"
         "  --repetitions N --variant both|sequential|openmp\n",
         program);
 }
@@ -97,6 +99,7 @@ static int bh_parse_options(int argc, char **argv, BHBenchmarkOptions *options)
     int index;
     options->input_path = NULL;
     options->csv_path = NULL;
+    options->thread_path = NULL;
     options->expected_count = 0U;
     options->repetitions = 1U;
     options->threads = 1;
@@ -113,6 +116,8 @@ static int bh_parse_options(int argc, char **argv, BHBenchmarkOptions *options)
             options->input_path = value;
         } else if (strcmp(option, "--csv") == 0) {
             options->csv_path = value;
+        } else if (strcmp(option, "--thread-output") == 0) {
+            options->thread_path = value;
         } else if (strcmp(option, "--n") == 0) {
             if (!bh_parse_size(value, &options->expected_count)) return 0;
         } else if (strcmp(option, "--repetitions") == 0) {
@@ -154,6 +159,9 @@ static int bh_parse_options(int argc, char **argv, BHBenchmarkOptions *options)
         }
     }
     return options->input_path != NULL && options->csv_path != NULL &&
+           (options->thread_path == NULL ||
+            (options->variant != BH_VARIANT_SEQUENTIAL &&
+             strcmp(options->thread_path, options->csv_path) != 0)) &&
            options->config.dt > 0.0 &&
            options->config.theta >= 0.0 && options->config.epsilon > 0.0 &&
            options->config.G > 0.0 && options->config.steps >= 0;
@@ -266,6 +274,7 @@ static BHStatus bh_measure_subphases(
     size_t count,
     const BHBenchmarkOptions *options,
     int parallel,
+    BHForceDiagnostics *diagnostics,
     double *morton_seconds,
     double *octree_seconds,
     double *acceleration_seconds
@@ -302,13 +311,19 @@ static BHStatus bh_measure_subphases(
     if (status != BH_STATUS_OK) goto cleanup;
 
     started = omp_get_wtime();
-    status = parallel != 0
-        ? bh_compute_accelerations_openmp(
+    if (diagnostics != NULL) {
+        status = bh_compute_accelerations_openmp_diagnostic(
+            &tree, options->config.theta, options->config.G, options->config.epsilon,
+            options->config.schedule, accelerations, diagnostics);
+    } else {
+        status = parallel != 0
+            ? bh_compute_accelerations_openmp(
               &tree, options->config.theta, options->config.G,
               options->config.epsilon, options->config.schedule, accelerations)
-        : bh_compute_accelerations_barnes_hut(
+            : bh_compute_accelerations_barnes_hut(
               &tree, options->config.theta, options->config.G,
               options->config.epsilon, accelerations);
+    }
     *acceleration_seconds = omp_get_wtime() - started;
 
 cleanup:
@@ -370,8 +385,63 @@ static void bh_write_row(
     (void)fputc('\n', csv);
 }
 
+static BHStatus bh_allocate_thread_diagnostics(
+    int64_t steps, size_t threads, BHForceDiagnostics **evaluations,
+    BHForceThreadMetrics **metrics, size_t *count
+)
+{
+    size_t index;
+    if ((uintmax_t)steps > (uintmax_t)SIZE_MAX - 2U) {
+        return BH_STATUS_SIZE_OVERFLOW;
+    }
+    *count = steps == 0 ? 1U : (size_t)steps + 2U;
+    if (*count > SIZE_MAX / sizeof(**evaluations) ||
+        *count > SIZE_MAX / sizeof(**metrics) / threads) {
+        return BH_STATUS_SIZE_OVERFLOW;
+    }
+    *evaluations = calloc(*count, sizeof(**evaluations));
+    *metrics = malloc(*count * threads * sizeof(**metrics));
+    if (*evaluations == NULL || *metrics == NULL) {
+        return BH_STATUS_ALLOCATION_FAILURE;
+    }
+    for (index = 0U; index < *count; ++index) {
+        (*evaluations)[index].threads = *metrics + index * threads;
+        (*evaluations)[index].capacity = threads;
+    }
+    return BH_STATUS_OK;
+}
+
+static void bh_write_thread_rows(
+    FILE *csv, const BHInitialConditions *initial, const BHBenchmarkOptions *options,
+    int is_bhic, size_t repetition, const BHForceDiagnostics *evaluations, size_t count
+)
+{
+    size_t index;
+    for (index = 0U; index < count; ++index) {
+        const BHForceDiagnostics *evaluation = &evaluations[index];
+        int thread;
+        for (thread = 0; thread < evaluation->team_size; ++thread) {
+            const BHForceThreadMetrics *metric = &evaluation->threads[thread];
+            (void)fprintf(csv, "%zu,%zu,%s,%zu,%d,%d,%d,%zu,%.17g,%s,%.17g,%.17g,%.17g,"
+                          "%.17g,%" PRId64 ",%s,",
+                          initial->count, repetition, index == 0U ? "benchmark_initial" : "integration",
+                          index == 0U ? 0U : index - 1U, thread, options->threads, evaluation->team_size,
+                          metric->targets, metric->work_seconds, bh_schedule_name(options->config.schedule),
+                          options->config.theta, options->config.epsilon, options->config.G,
+                          options->config.dt, options->config.steps, is_bhic ? "bhic1" : "file");
+            bh_csv_string(csv, options->input_path);
+            (void)fputc(',', csv);
+            if (is_bhic) {
+                (void)fprintf(csv, "%" PRId64, initial->seed);
+            }
+            (void)fputc('\n', csv);
+        }
+    }
+}
+
 static int bh_run_variant(
     FILE *csv,
+    FILE *thread_csv,
     const BHInitialConditions *initial,
     const BHBenchmarkOptions *options,
     int is_bhic,
@@ -380,6 +450,9 @@ static int bh_run_variant(
 )
 {
     BHParticle *work = NULL;
+    BHForceDiagnostics *evaluations = NULL;
+    BHForceThreadMetrics *thread_metrics = NULL;
+    size_t evaluation_count = 0U;
     BHEnergy initial_energy = {NAN, NAN, NAN};
     BHEnergy final_energy = {NAN, NAN, NAN};
     BHStatus status;
@@ -390,7 +463,7 @@ static int bh_run_variant(
     double energy_seconds = 0.0;
     double started;
     int exit_code = 0;
-    const int effective_threads = parallel != 0 ? options->threads : 1;
+    int effective_threads = parallel != 0 ? options->threads : 1;
     const char *variant = parallel != 0 ? "openmp" : "sequential";
 
     if (initial->count > SIZE_MAX / sizeof(*work)) {
@@ -402,6 +475,11 @@ static int bh_run_variant(
         status = BH_STATUS_ALLOCATION_FAILURE;
         goto failed;
     }
+    if (thread_csv != NULL) {
+        status = bh_allocate_thread_diagnostics(options->config.steps, (size_t)options->threads,
+                                                &evaluations, &thread_metrics, &evaluation_count);
+        if (status != BH_STATUS_OK) goto failed;
+    }
 
     started = omp_get_wtime();
     status = bh_calculate_energy(initial->particles, initial->count,
@@ -410,14 +488,23 @@ static int bh_run_variant(
     if (status != BH_STATUS_OK) goto failed;
 
     status = bh_measure_subphases(initial->particles, initial->count, options,
-        parallel, &morton_seconds, &octree_seconds, &acceleration_seconds);
+        parallel, evaluations, &morton_seconds, &octree_seconds, &acceleration_seconds);
     if (status != BH_STATUS_OK) goto failed;
+    if (evaluations != NULL) {
+        effective_threads = evaluations[0].team_size;
+    }
 
     (void)memcpy(work, initial->particles, initial->count * sizeof(*work));
     started = omp_get_wtime();
-    status = parallel != 0
-        ? bh_integrate_leapfrog_openmp(work, initial->count, &options->config)
-        : bh_integrate_leapfrog(work, initial->count, &options->config);
+    if (evaluations != NULL) {
+        status = bh_integrate_leapfrog_openmp_diagnostic(
+            work, initial->count, &options->config,
+            evaluation_count > 1U ? evaluations + 1 : NULL, evaluation_count - 1U);
+    } else {
+        status = parallel != 0
+            ? bh_integrate_leapfrog_openmp(work, initial->count, &options->config)
+            : bh_integrate_leapfrog(work, initial->count, &options->config);
+    }
     integration_seconds = omp_get_wtime() - started;
     if (status != BH_STATUS_OK) goto failed;
     if (!bh_state_ids_valid(work, initial->count)) {
@@ -430,20 +517,23 @@ static int bh_run_variant(
     energy_seconds += omp_get_wtime() - started;
     if (status != BH_STATUS_OK) goto failed;
 
-    bh_write_row(csv, initial, options, is_bhic, variant, repetition, effective_threads,
-        morton_seconds, octree_seconds, acceleration_seconds, integration_seconds,
-        energy_seconds, &initial_energy, &final_energy, status, exit_code);
-    free(work);
-    return 0;
+    if (thread_csv != NULL) {
+        bh_write_thread_rows(thread_csv, initial, options, is_bhic, repetition,
+                             evaluations, evaluation_count);
+    }
+    goto finish;
 
 failed:
     exit_code = 1;
     (void)fprintf(stderr, "%s repetition %zu failed: %s\n",
                   variant, repetition, bh_status_string(status));
+finish:
     bh_write_row(csv, initial, options, is_bhic, variant, repetition, effective_threads,
         morton_seconds, octree_seconds, acceleration_seconds, integration_seconds,
         energy_seconds, &initial_energy, &final_energy, status, exit_code);
     free(work);
+    free(thread_metrics);
+    free(evaluations);
     return exit_code;
 }
 
@@ -453,6 +543,7 @@ int main(int argc, char **argv)
     BHInitialConditions initial = {0};
     int is_bhic;
     FILE *csv;
+    FILE *thread_csv = NULL;
     size_t repetition_index;
     int failed = 0;
 
@@ -467,12 +558,25 @@ int main(int argc, char **argv)
     }
     (void)omp_set_dynamic(0);
     omp_set_num_threads(options.threads);
-    csv = fopen(options.csv_path, is_bhic ? "w" : "wx");
+    csv = fopen(options.csv_path, is_bhic && options.thread_path == NULL ? "w" : "wx");
     if (csv == NULL) {
         (void)fprintf(stderr, "Cannot open CSV output %s: %s\n",
                       options.csv_path, strerror(errno));
         bh_initial_conditions_destroy(&initial);
         return 2;
+    }
+    if (options.thread_path != NULL) {
+        thread_csv = fopen(options.thread_path, "wx");
+        if (thread_csv == NULL) {
+            (void)fprintf(stderr, "Cannot open thread CSV output %s: %s\n",
+                          options.thread_path, strerror(errno));
+            (void)fclose(csv);
+            bh_initial_conditions_destroy(&initial);
+            return 2;
+        }
+        (void)fputs("N,repetition,phase,evaluation,thread_id,threads_requested,threads_effective,"
+                    "targets,work_seconds,schedule,theta,epsilon,G,dt,steps,input_source,input_path,seed\n",
+                    thread_csv);
     }
     (void)fprintf(csv,
         "N,seed,input_file,xmin,ymin,zmin,xmax,ymax,zmax,dt,steps,theta,epsilon,G,"
@@ -485,15 +589,19 @@ int main(int argc, char **argv)
          ++repetition_index) {
         const size_t repetition = repetition_index + 1U;
         if (options.variant != BH_VARIANT_OPENMP &&
-            bh_run_variant(csv, &initial, &options, is_bhic, 0, repetition) != 0) {
+            bh_run_variant(csv, NULL, &initial, &options, is_bhic, 0, repetition) != 0) {
             failed = 1;
         }
         if (options.variant != BH_VARIANT_SEQUENTIAL &&
-            bh_run_variant(csv, &initial, &options, is_bhic, 1, repetition) != 0) {
+            bh_run_variant(csv, thread_csv, &initial, &options, is_bhic, 1, repetition) != 0) {
             failed = 1;
         }
     }
     if (fclose(csv) != 0) failed = 1;
+    if (thread_csv != NULL) {
+        if (ferror(thread_csv) != 0) failed = 1;
+        if (fclose(thread_csv) != 0) failed = 1;
+    }
     bh_initial_conditions_destroy(&initial);
     return failed;
 }

@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <omp.h>
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
@@ -233,12 +234,44 @@ static int test_coincident_zero_mass_and_validation(void)
     return 0;
 }
 
+static int test_thread_diagnostics_preserve_leapfrog_state(void)
+{
+    BHParticle plain[6], observed[6];
+    BHLeapfrogConfig config = bh_leapfrog_default_config();
+    BHForceThreadMetrics metrics[3][2];
+    BHForceDiagnostics evaluations[3] = {
+        {metrics[0], 2U, 0}, {metrics[1], 2U, 0}, {metrics[2], 2U, 0},
+    };
+    const int previous_threads = omp_get_max_threads();
+    omp_set_num_threads(2);
+    config.steps = 2;
+    make_reference_state(plain);
+    (void)memcpy(observed, plain, sizeof(plain));
+    CHECK(bh_integrate_leapfrog_openmp(plain, 6U, &config) == BH_STATUS_OK);
+    CHECK(bh_integrate_leapfrog_openmp_diagnostic(observed, 6U, &config,
+                                                 evaluations, 2U) == BH_STATUS_INVALID_ARGUMENT);
+    CHECK(bh_integrate_leapfrog_openmp_diagnostic(observed, 6U, &config,
+                                                 evaluations, 3U) == BH_STATUS_OK);
+    CHECK(memcmp(plain, observed, sizeof(plain)) == 0);
+    for (size_t evaluation = 0U; evaluation < 3U; ++evaluation) {
+        size_t targets = 0U;
+        CHECK(evaluations[evaluation].team_size > 0);
+        for (int thread = 0; thread < evaluations[evaluation].team_size; ++thread) {
+            targets += evaluations[evaluation].threads[thread].targets;
+        }
+        CHECK(targets == 6U);
+    }
+    omp_set_num_threads(previous_threads);
+    return 0;
+}
+
 int main(void)
 {
     CHECK(test_python_one_and_multiple_steps() == 0);
     CHECK(test_openmp_equivalence_and_zero_steps() == 0);
     CHECK(test_energy_and_drift() == 0);
     CHECK(test_coincident_zero_mass_and_validation() == 0);
+    CHECK(test_thread_diagnostics_preserve_leapfrog_state() == 0);
     (void)puts("All C Leapfrog tests passed.");
     return 0;
 }

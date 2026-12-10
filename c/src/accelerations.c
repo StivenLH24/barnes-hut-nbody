@@ -303,6 +303,54 @@ static BHStatus bh_compute_target(
     return BH_STATUS_OK;
 }
 
+#ifdef _OPENMP
+static void bh_compute_tree_threads(
+    const BHOctree *tree, double theta, double G, double epsilon,
+    BHSchedule schedule, BHAcceleration *accelerations, BHStatus *target_status,
+    BHForceDiagnostics *diagnostics
+)
+{
+#pragma omp parallel
+    {
+        const int thread = omp_get_thread_num();
+        size_t targets = 0U;
+        const double started = omp_get_wtime();
+        switch (schedule) {
+        case BH_SCHEDULE_STATIC:
+#pragma omp for schedule(static) nowait
+            for (size_t index = 0U; index < tree->particle_count; ++index) {
+                target_status[index] = bh_compute_target(
+                    tree, index, theta, G, epsilon, &accelerations[index]);
+                ++targets;
+            }
+            break;
+        case BH_SCHEDULE_DYNAMIC:
+#pragma omp for schedule(dynamic) nowait
+            for (size_t index = 0U; index < tree->particle_count; ++index) {
+                target_status[index] = bh_compute_target(
+                    tree, index, theta, G, epsilon, &accelerations[index]);
+                ++targets;
+            }
+            break;
+        case BH_SCHEDULE_GUIDED:
+#pragma omp for schedule(guided) nowait
+            for (size_t index = 0U; index < tree->particle_count; ++index) {
+                target_status[index] = bh_compute_target(
+                    tree, index, theta, G, epsilon, &accelerations[index]);
+                ++targets;
+            }
+            break;
+        }
+        const double elapsed = omp_get_wtime() - started;
+        diagnostics->threads[thread] = (BHForceThreadMetrics){targets, elapsed};
+        if (thread == 0) {
+            diagnostics->team_size = omp_get_num_threads();
+        }
+        /* The parallel region's implicit join is the final synchronization. */
+    }
+}
+#endif
+
 static BHStatus bh_compute_tree(
     const BHOctree *tree,
     double theta,
@@ -310,7 +358,8 @@ static BHStatus bh_compute_tree(
     double epsilon,
     BHSchedule schedule,
     BHAcceleration *accelerations,
-    int parallel
+    int parallel,
+    BHForceDiagnostics *diagnostics
 )
 {
     BHStatus status;
@@ -325,6 +374,17 @@ static BHStatus bh_compute_tree(
     if (status != BH_STATUS_OK) {
         return status;
     }
+    if (diagnostics != NULL) {
+        diagnostics->team_size = 0;
+#ifdef _OPENMP
+        if (diagnostics->threads == NULL ||
+            diagnostics->capacity < (size_t)omp_get_max_threads()) {
+            return BH_STATUS_INVALID_ARGUMENT;
+        }
+#else
+        return BH_STATUS_INVALID_ARGUMENT;
+#endif
+    }
     if (tree->particle_count == 0U) {
         return BH_STATUS_OK;
     }
@@ -336,7 +396,10 @@ static BHStatus bh_compute_tree(
         return BH_STATUS_ALLOCATION_FAILURE;
     }
 #ifdef _OPENMP
-    if (parallel != 0) {
+    if (diagnostics != NULL) {
+        bh_compute_tree_threads(tree, theta, G, epsilon, schedule, accelerations,
+                                target_status, diagnostics);
+    } else if (parallel != 0) {
         switch (schedule) {
         case BH_SCHEDULE_STATIC:
 #pragma omp parallel for schedule(static)
@@ -390,7 +453,7 @@ BHStatus bh_compute_accelerations_barnes_hut(
 )
 {
     return bh_compute_tree(tree, theta, G, epsilon, BH_SCHEDULE_STATIC,
-                           accelerations, 0);
+                           accelerations, 0, NULL);
 }
 
 BHStatus bh_compute_accelerations_openmp(
@@ -402,5 +465,16 @@ BHStatus bh_compute_accelerations_openmp(
     BHAcceleration *accelerations
 )
 {
-    return bh_compute_tree(tree, theta, G, epsilon, schedule, accelerations, 1);
+    return bh_compute_tree(tree, theta, G, epsilon, schedule, accelerations, 1, NULL);
+}
+
+BHStatus bh_compute_accelerations_openmp_diagnostic(
+    const BHOctree *tree, double theta, double G, double epsilon,
+    BHSchedule schedule, BHAcceleration *accelerations, BHForceDiagnostics *diagnostics
+)
+{
+    if (diagnostics == NULL) {
+        return BH_STATUS_INVALID_ARGUMENT;
+    }
+    return bh_compute_tree(tree, theta, G, epsilon, schedule, accelerations, 1, diagnostics);
 }

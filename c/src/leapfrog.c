@@ -67,7 +67,8 @@ static BHStatus bh_compute_current_accelerations(
     int parallel,
     BHMortonParticle *ordered,
     BHAcceleration *sorted_acceleration,
-    BHAcceleration *original_acceleration
+    BHAcceleration *original_acceleration,
+    BHForceDiagnostics *diagnostics
 )
 {
     BHSpatialBounds bounds;
@@ -87,7 +88,11 @@ static BHStatus bh_compute_current_accelerations(
     if (status != BH_STATUS_OK) {
         return status;
     }
-    if (parallel != 0) {
+    if (diagnostics != NULL) {
+        status = bh_compute_accelerations_openmp_diagnostic(
+            &tree, config->theta, config->G, config->epsilon,
+            config->schedule, sorted_acceleration, diagnostics);
+    } else if (parallel != 0) {
         status = bh_compute_accelerations_openmp(
             &tree, config->theta, config->G, config->epsilon,
             config->schedule, sorted_acceleration);
@@ -313,7 +318,8 @@ static BHStatus bh_integrate(
     int parallel,
     int64_t every,
     BHLeapfrogObserver observer,
-    void *context
+    void *context,
+    BHForceDiagnostics *evaluations
 )
 {
     BHMortonParticle *ordered = NULL;
@@ -347,7 +353,8 @@ static BHStatus bh_integrate(
     }
 
     status = bh_compute_current_accelerations(
-        particles, count, config, parallel, ordered, sorted_acceleration, acceleration);
+        particles, count, config, parallel, ordered, sorted_acceleration, acceleration,
+        evaluations);
     if (status != BH_STATUS_OK) {
         goto cleanup;
     }
@@ -360,7 +367,7 @@ static BHStatus bh_integrate(
         /* Re-sort and rebuild the borrowed tree for this new geometry. */
         status = bh_compute_current_accelerations(
             particles, count, config, parallel, ordered, sorted_acceleration,
-            acceleration);
+            acceleration, evaluations == NULL ? NULL : &evaluations[(size_t)step + 1U]);
         if (status != BH_STATUS_OK) {
             goto cleanup;
         }
@@ -405,7 +412,7 @@ BHStatus bh_integrate_leapfrog(
     const BHLeapfrogConfig *config
 )
 {
-    return bh_integrate(particles, count, config, 0, 1, NULL, NULL);
+    return bh_integrate(particles, count, config, 0, 1, NULL, NULL, NULL);
 }
 
 BHStatus bh_integrate_leapfrog_openmp(
@@ -414,7 +421,20 @@ BHStatus bh_integrate_leapfrog_openmp(
     const BHLeapfrogConfig *config
 )
 {
-    return bh_integrate(particles, count, config, 1, 1, NULL, NULL);
+    return bh_integrate(particles, count, config, 1, 1, NULL, NULL, NULL);
+}
+
+BHStatus bh_integrate_leapfrog_openmp_diagnostic(
+    BHParticle *particles, size_t count, const BHLeapfrogConfig *config,
+    BHForceDiagnostics *evaluations, size_t evaluation_count
+)
+{
+    if (!bh_valid_config(config) ||
+        (count > 0U && config->steps > 0 &&
+         (evaluations == NULL || (uintmax_t)config->steps >= (uintmax_t)evaluation_count))) {
+        return BH_STATUS_INVALID_ARGUMENT;
+    }
+    return bh_integrate(particles, count, config, 1, 1, NULL, NULL, evaluations);
 }
 
 BHStatus bh_integrate_leapfrog_openmp_observed(
@@ -425,7 +445,7 @@ BHStatus bh_integrate_leapfrog_openmp_observed(
     if (every <= 0 || observer == NULL) {
         return BH_STATUS_INVALID_ARGUMENT;
     }
-    return bh_integrate(particles, count, config, 1, every, observer, context);
+    return bh_integrate(particles, count, config, 1, every, observer, context, NULL);
 }
 
 static BHStatus bh_validate_energy_particles(const BHParticle *particles, size_t count)

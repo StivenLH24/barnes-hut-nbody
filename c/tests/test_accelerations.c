@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <omp.h>
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
@@ -260,11 +262,61 @@ static int test_edge_cases_and_validation(void)
     return 0;
 }
 
+static int test_thread_diagnostics(void)
+{
+    const BHParticle particles[2] = {
+        {.position = {-0.3, 0.0, 0.0}, .mass = 0.5, .original_id = 0U},
+        {.position = {0.7, 0.1, 0.0}, .mass = 0.5, .original_id = 1U}
+    };
+    BHMortonParticle ordered[2];
+    BHSpatialBounds bounds;
+    BHOctree tree = {0};
+    BHAcceleration plain[2], observed[2];
+    BHForceThreadMetrics metrics[4];
+    BHForceDiagnostics diagnostics = {metrics, 4U, 0};
+    const int previous_threads = omp_get_max_threads();
+    const int previous_dynamic = omp_get_dynamic();
+    CHECK(bh_morton_sort(particles, 2U, ordered, &bounds) == BH_STATUS_OK);
+    CHECK(bh_octree_build_sequential(ordered, 2U, &bounds, NULL, &tree) == BH_STATUS_OK);
+    omp_set_dynamic(0);
+    for (int requested = 1; requested <= 4; requested *= 2) {
+        int effective = 0;
+        omp_set_num_threads(requested);
+#pragma omp parallel
+        {
+#pragma omp single
+            effective = omp_get_num_threads();
+        }
+        for (int policy = BH_SCHEDULE_STATIC; policy <= BH_SCHEDULE_GUIDED; ++policy) {
+            const BHSchedule schedule = (BHSchedule)policy;
+            size_t targets = 0U, idle = 0U;
+            CHECK(bh_compute_accelerations_openmp(&tree, 0.5, 1.0, 0.01,
+                                                  schedule, plain) == BH_STATUS_OK);
+            CHECK(bh_compute_accelerations_openmp_diagnostic(&tree, 0.5, 1.0, 0.01,
+                      schedule, observed, &diagnostics) == BH_STATUS_OK);
+            CHECK(memcmp(plain, observed, sizeof(plain)) == 0);
+            CHECK(diagnostics.team_size == effective);
+            for (int thread = 0; thread < effective; ++thread) {
+                CHECK(isfinite(metrics[thread].work_seconds) && metrics[thread].work_seconds >= 0.0);
+                targets += metrics[thread].targets;
+                if (metrics[thread].targets == 0U) ++idle;
+            }
+            CHECK(targets == 2U);
+            CHECK(effective <= 2 || idle >= (size_t)effective - 2U);
+        }
+    }
+    omp_set_num_threads(previous_threads);
+    omp_set_dynamic(previous_dynamic);
+    bh_octree_destroy(&tree);
+    return 0;
+}
+
 int main(void)
 {
     CHECK(test_python_direct_and_barnes_hut_references() == 0);
     CHECK(test_theta_zero_and_openmp_schedules() == 0);
     CHECK(test_edge_cases_and_validation() == 0);
+    CHECK(test_thread_diagnostics() == 0);
     (void)puts("All C acceleration tests passed.");
     return 0;
 }

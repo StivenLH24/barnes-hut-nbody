@@ -170,6 +170,24 @@ BHStatus bh_compute_accelerations_openmp(
     BHAcceleration *accelerations
 );
 
+typedef struct {
+    size_t targets;
+    double work_seconds;
+} BHForceThreadMetrics;
+
+/* Caller provides at least omp_get_max_threads() entries. The first team_size
+ * entries contain metrics in thread ID order after a successful evaluation. */
+typedef struct {
+    BHForceThreadMetrics *threads;
+    size_t capacity;
+    int team_size;
+} BHForceDiagnostics;
+
+BHStatus bh_compute_accelerations_openmp_diagnostic(
+    const BHOctree *tree, double theta, double G, double epsilon,
+    BHSchedule schedule, BHAcceleration *accelerations, BHForceDiagnostics *diagnostics
+);
+
 BHLeapfrogConfig bh_leapfrog_default_config(void);
 
 /* Mutates particles in their original array order; IDs travel with each state. */
@@ -184,6 +202,13 @@ BHStatus bh_integrate_leapfrog_openmp(
     BHParticle *particles,
     size_t count,
     const BHLeapfrogConfig *config
+);
+
+/* For nonempty states with steps > 0, provide steps+1 buffers, starting at
+ * the initial force evaluation. Zero-step runs perform no evaluations. */
+BHStatus bh_integrate_leapfrog_openmp_diagnostic(
+    BHParticle *particles, size_t count, const BHLeapfrogConfig *config,
+    BHForceDiagnostics *evaluations, size_t evaluation_count
 );
 
 /* Called after a complete step. The particle array is borrowed and read-only. */

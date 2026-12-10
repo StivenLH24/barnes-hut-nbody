@@ -107,3 +107,47 @@ exporta el estado final por partícula. Las pruebas del runner usan dos
 partículas, uno o dos hilos y dos pasos con `theta=0` para comparar las energías
 con una integración de fuerza directa. La energía potencial usa el cálculo
 directo y su coste queda fuera del tiempo principal de integración.
+
+### Diagnóstico de fuerzas por hilo
+
+`--thread-output FILE` añade un CSV por hilo para las variantes `openmp`
+y `both`. Las dos salidas deben ser rutas nuevas al activar el diagnóstico.
+Para comparar las tres políticas sobre el mismo estado adversarial:
+
+```bash
+make -C c ../build/bh_benchmark
+out="$(mktemp -d)"
+python3 -B -m python.sequential.distributions --distribution asymmetric \
+  --n 9 --seed 1729 --output "$out/asymmetric.txt"
+for schedule in static dynamic guided; do
+  ./build/bh_benchmark --input "$out/asymmetric.txt" --variant openmp \
+    --threads 4 --schedule "$schedule" --theta 0.5 --epsilon 0.01 --G 1 \
+    --dt 0.00125 --steps 2 --repetitions 1 --csv "$out/$schedule.csv" \
+    --thread-output "$out/$schedule-threads.csv"
+done
+```
+
+Cada fila registra N, repetición, fase, evaluación, ID de hilo, tamaños
+solicitado y efectivo del equipo, objetivos, segundos de trabajo, política,
+parámetros físicos y procedencia. OpenMP informa el equipo efectivo mediante
+`omp_get_num_threads()` dentro de la región. Los hilos sin iteraciones
+aparecen con cero objetivos. `benchmark_initial,0` mide la evaluación
+independiente del benchmark. `integration,0` mide las aceleraciones
+que inicializan Leapfrog y `integration,1..${"steps"}` identifica las siguientes
+evaluaciones. Con cero pasos solo se registra `benchmark_initial,0`.
+El CSV global instrumentado usa el tamaño efectivo de `benchmark_initial`
+en `threads_used` y conserva su esquema.
+
+`work_seconds` mide desde que el hilo está listo para entrar al bucle de
+fuerzas hasta que termina sus iteraciones. Incluye planificación y cálculo,
+por lo que puede ser positivo incluso con cero objetivos. La unión implícita
+de la región conserva la sincronización. La espera en esa unión queda fuera
+de `work_seconds` y carece de una medición independiente, ya que medirla
+directamente dentro de la región exigiría una barrera adicional. Los tiempos
+por hilo se solapan y su suma no representa el tiempo global.
+
+El coste adicional es de dos lecturas de reloj por hilo y evaluación, un
+contador privado por objetivo y un registro por hilo. Los buffers se
+asignan antes de cronometrar y el CSV se escribe después. El tiempo global
+de la corrida instrumentada incluye el coste del diagnóstico dentro de la
+región. Para una medición base, omite `--thread-output`.

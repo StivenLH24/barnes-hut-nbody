@@ -1,11 +1,13 @@
 import csv
 import math
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from benchmarks.validation import calculate_energy
+from python.sequential.distributions import write_distribution
 from python.sequential.initial_conditions import (
     generate_initial_conditions,
     write_initial_conditions,
@@ -183,6 +185,56 @@ class CExternalInputTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("Cannot open CSV output", result.stderr)
         self.assertEqual(self.output.read_text(encoding="ascii"), "historical\n")
+
+
+class OpenMPThreadDiagnosticsTests(unittest.TestCase):
+    def test_external_adversarial_thread_csv_and_runtime_team_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "asymmetric.txt"
+            write_distribution(path, "asymmetric", 2, 1729)
+            for schedule, limit in (("static", 4), ("dynamic", 2), ("guided", 4)):
+                with self.subTest(schedule=schedule):
+                    output = path.with_name(f"{schedule}-global.csv")
+                    threads = path.with_name(f"{schedule}-threads.csv")
+                    command = [
+                        str(RUNNER), "--input", str(path), "--csv", str(output),
+                        "--thread-output", str(threads), "--variant", "openmp", "--threads", "4",
+                        "--schedule", schedule, "--theta", "0.5", "--epsilon", "0.01", "--G", "1",
+                        "--dt", "0.00125", "--steps", "2", "--repetitions", "2",
+                    ]
+                    result = subprocess.run(command, capture_output=True, text=True, timeout=15,
+                                            env={**os.environ, "OMP_THREAD_LIMIT": str(limit)})
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    with output.open(newline="", encoding="utf-8") as stream:
+                        global_rows = list(csv.DictReader(stream))
+                    self.assertEqual([row["threads_used"] for row in global_rows], [str(limit)] * 2)
+                    with threads.open(newline="", encoding="utf-8") as stream:
+                        rows = list(csv.DictReader(stream))
+                    groups = {}
+                    for row in rows:
+                        self.assertEqual((row["N"], row["threads_requested"], row["threads_effective"]),
+                                         ("2", "4", str(limit)))
+                        self.assertEqual((row["schedule"], row["input_source"], row["input_path"],
+                                          row["seed"], row["steps"]), (schedule, "file", str(path), "", "2"))
+                        self.assertTrue(math.isfinite(float(row["work_seconds"])))
+                        self.assertGreaterEqual(float(row["work_seconds"]), 0)
+                        key = row["repetition"], row["phase"], row["evaluation"]
+                        groups.setdefault(key, []).append(row)
+                    self.assertEqual(set(groups), {
+                        (rep, phase, evaluation) for rep in ("1", "2")
+                        for phase, evaluation in (("benchmark_initial", "0"), ("integration", "0"),
+                                                  ("integration", "1"), ("integration", "2"))
+                    })
+                    for group in groups.values():
+                        self.assertEqual(sorted(int(row["thread_id"]) for row in group), list(range(limit)))
+                        self.assertEqual(sum(int(row["targets"]) for row in group), 2)
+                        if limit == 4:
+                            self.assertGreaterEqual(sum(row["targets"] == "0" for row in group), 2)
+                    before = threads.read_bytes()
+                    command[command.index("--csv") + 1] = str(path.with_name(f"retry-{schedule}.csv"))
+                    repeat = subprocess.run(command, capture_output=True, text=True, timeout=15)
+                    self.assertEqual(repeat.returncode, 2)
+                    self.assertEqual(threads.read_bytes(), before)
 
 
 if __name__ == "__main__":
