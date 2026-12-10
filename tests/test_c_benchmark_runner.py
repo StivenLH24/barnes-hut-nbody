@@ -178,6 +178,30 @@ class CExternalInputTests(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertFalse(self.output.exists())
 
+    def test_skip_energy_preserves_integration_and_reports_effective_team(self):
+        self.path.write_text(self.contents, encoding="ascii")
+        result = subprocess.run(
+            [str(RUNNER), "--input", str(self.path), "--csv", str(self.output),
+             "--variant", "both", "--threads", "4", "--steps", "1", "--skip-energy"],
+            env={**os.environ, "OMP_THREAD_LIMIT": "2"},
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with self.output.open(newline="", encoding="utf-8") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual([(row["variant"], row["threads_used"]) for row in rows],
+                         [("sequential", "1"), ("openmp", "2")])
+        for row in rows:
+            self.assertEqual(row["steps"], "1")
+            self.assertEqual(row["status_code"], "0")
+            for field in ("morton_seconds", "octree_seconds", "acceleration_seconds",
+                          "integration_seconds"):
+                self.assertTrue(math.isfinite(float(row[field])), field)
+            for field in ("energy_seconds", "kinetic_initial", "potential_initial",
+                          "total_initial", "kinetic_final", "potential_final",
+                          "total_final", "relative_energy_drift"):
+                self.assertTrue(math.isnan(float(row[field])), field)
+
     def test_external_run_refuses_to_overwrite_existing_csv(self):
         self.path.write_text(self.contents, encoding="ascii")
         self.output.write_text("historical\n", encoding="ascii")

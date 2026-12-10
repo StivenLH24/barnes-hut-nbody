@@ -283,6 +283,43 @@ Los intervalos por hilo se solapan y su suma no representa el tiempo
 global. `integration_seconds` incluye el coste de la instrumentación,
 y `energy_seconds` se mide aparte.
 
+## Campaña definitiva CPU
+
+Desde la raíz, con un intérprete que tenga `mpi4py` para Open MPI:
+
+```bash
+export MPI_PYTHON=python3
+export MPIEXEC=mpirun
+bash benchmarks/run_final_cpu.sh --smoke
+bash benchmarks/run_final_cpu.sh
+```
+
+El ejecutor compila `bh_benchmark` con `BH_CC` (por defecto, `gcc-16`) y
+genera un único archivo uniforme externo con N=20.000 y semilla 1729.
+Mide una integración de un paso con `G=1`, `theta=0.5`, `epsilon=0.01`
+y `dt=0.00125`. Una sola invocación Python comparte la referencia
+secuencial entre las cinco configuraciones multiprocessing (bloque 128).
+Cada backend paralelo usa P=1,2,4,8,16 y tres repeticiones. En total son
+16 configuraciones, 48 integraciones y 16 CSV nativos. El smoke usa N=16,
+P=1,2 y una repetición.
+
+MPI usa `count`, `tree` y `--remote-kernel precomputed`. El ejecutor
+pasa `--bind-to none --report-bindings` a todos los lanzamientos Open MPI
+y añade `--oversubscribe` para P=16. El smoke comprueba esta opción con
+P=2. El exceso de trabajadores respecto a los núcleos se comprueba con
+los datos de `environment.json`. OpenMP usa `static`, `OMP_PROC_BIND=false`,
+un límite de 16 hilos y `--skip-energy`. Los diagnósticos por trabajador
+quedan desactivados.
+
+La campaña comprueba parámetros, repeticiones, ranks e IDs MPI,
+partículas locales totales, tamaño efectivo de los equipos OpenMP
+y procedencia de la entrada. Conserva los CSV nativos y un resumen de
+medianas y speedup interno respecto a P1 de cada backend. Los
+comandos, el log de afinidad, el entorno, el commit, el diff y el
+SHA-256 quedan en un directorio único bajo `benchmarks/results/final_cpu/`.
+Si un comando falla, el ejecutor conserva los resultados parciales.
+El ZIP se genera después de verificar la campaña.
+
 ## Qué se mide
 
 Para aceleraciones, la fila secuencial mide construcción del Octree más recorrido Barnes-Hut; el CSV también separa ambas fases. En multiprocessing, la medición end-to-end suma creación del pool y segmentos compartidos, cálculo (`compute`, que incluye la copia de posiciones/masas, construcción local del árbol por worker y recorrido) y cierre del pool. El CSV informa las medianas de esas fases por separado además del total. Las fases se toman en la misma ejecución de cada repetición. El tiempo de cálculo secuencial es solo recorrido; el paralelo incluye la construcción local de árboles, de modo que el total end-to-end es la comparación principal.

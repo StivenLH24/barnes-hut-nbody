@@ -108,6 +108,15 @@ partículas, uno o dos hilos y dos pasos con `theta=0` para comparar las energí
 con una integración de fuerza directa. La energía potencial usa el cálculo
 directo y su coste queda fuera del tiempo principal de integración.
 
+`--skip-energy` omite los cálculos directos de energía inicial y final.
+Los campos de energía, deriva relativa y `energy_seconds` conservan sus
+columnas y se escriben como `nan` para indicar un valor no disponible.
+Las demás fases y el cronómetro de integración conservan su alcance.
+Con `--skip-energy` y sin diagnóstico por hilo, el benchmark comprueba el
+tamaño del equipo OpenMP mediante una región separada después de medir la
+integración y lo registra en `threads_used`. El ajuste dinámico de hilos
+está desactivado. Sin `--skip-energy`, se calculan ambas energías como antes.
+
 ### Diagnóstico de fuerzas por hilo
 
 `--thread-output FILE` añade un CSV por hilo para las variantes `openmp`

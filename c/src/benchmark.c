@@ -29,6 +29,7 @@ typedef struct {
     size_t expected_count;
     size_t repetitions;
     int threads;
+    int skip_energy;
     BHVariantSelection variant;
     BHLeapfrogConfig config;
 } BHBenchmarkOptions;
@@ -41,6 +42,7 @@ static void bh_usage(const char *program)
         "  --dt X --steps N --theta X --epsilon X --G X\n"
         "  --threads N --schedule static|dynamic|guided\n"
         "  --thread-output FILE (OpenMP force diagnostics)\n"
+        "  --skip-energy (omit initial and final direct energy)\n"
         "  --repetitions N --variant both|sequential|openmp\n",
         program);
 }
@@ -103,11 +105,16 @@ static int bh_parse_options(int argc, char **argv, BHBenchmarkOptions *options)
     options->expected_count = 0U;
     options->repetitions = 1U;
     options->threads = 1;
+    options->skip_energy = 0;
     options->variant = BH_VARIANT_BOTH;
     options->config = bh_leapfrog_default_config();
     for (index = 1; index < argc; ++index) {
         const char *option = argv[index];
         const char *value;
+        if (strcmp(option, "--skip-energy") == 0) {
+            options->skip_energy = 1;
+            continue;
+        }
         if (index + 1 >= argc) {
             return 0;
         }
@@ -460,7 +467,7 @@ static int bh_run_variant(
     double octree_seconds = NAN;
     double acceleration_seconds = NAN;
     double integration_seconds = NAN;
-    double energy_seconds = 0.0;
+    double energy_seconds = options->skip_energy ? NAN : 0.0;
     double started;
     int exit_code = 0;
     int effective_threads = parallel != 0 ? options->threads : 1;
@@ -481,11 +488,13 @@ static int bh_run_variant(
         if (status != BH_STATUS_OK) goto failed;
     }
 
-    started = omp_get_wtime();
-    status = bh_calculate_energy(initial->particles, initial->count,
-        options->config.G, options->config.epsilon, &initial_energy);
-    energy_seconds += omp_get_wtime() - started;
-    if (status != BH_STATUS_OK) goto failed;
+    if (!options->skip_energy) {
+        started = omp_get_wtime();
+        status = bh_calculate_energy(initial->particles, initial->count,
+            options->config.G, options->config.epsilon, &initial_energy);
+        energy_seconds += omp_get_wtime() - started;
+        if (status != BH_STATUS_OK) goto failed;
+    }
 
     status = bh_measure_subphases(initial->particles, initial->count, options,
         parallel, evaluations, &morton_seconds, &octree_seconds, &acceleration_seconds);
@@ -511,11 +520,22 @@ static int bh_run_variant(
         status = BH_STATUS_INVALID_ARGUMENT;
         goto failed;
     }
-    started = omp_get_wtime();
-    status = bh_calculate_energy(work, initial->count,
-        options->config.G, options->config.epsilon, &final_energy);
-    energy_seconds += omp_get_wtime() - started;
-    if (status != BH_STATUS_OK) goto failed;
+    if (!options->skip_energy) {
+        started = omp_get_wtime();
+        status = bh_calculate_energy(work, initial->count,
+            options->config.G, options->config.epsilon, &final_energy);
+        energy_seconds += omp_get_wtime() - started;
+        if (status != BH_STATUS_OK) goto failed;
+    }
+
+    if (options->skip_energy && parallel != 0 && evaluations == NULL) {
+        /* Probe the runtime team outside measured phases. Dynamic teams are disabled. */
+        #pragma omp parallel
+        {
+            #pragma omp single
+            effective_threads = omp_get_num_threads();
+        }
+    }
 
     if (thread_csv != NULL) {
         bh_write_thread_rows(thread_csv, initial, options, is_bhic, repetition,
