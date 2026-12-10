@@ -22,7 +22,7 @@ from mpi4py import MPI
 
 from benchmarks.runner import generate_particles
 from mpi.accelerations import compute_local_accelerations
-from mpi.remote_octree import REMOTE_KERNELS, validate_remote_kernel
+from mpi.remote_octree import REMOTE_KERNELS, resolve_remote_kernel
 from mpi.leapfrog import integrate as mpi_integrate
 from mpi.octree import LocalOctree
 from mpi.partition import distribute_particles
@@ -65,14 +65,16 @@ class MPIBenchmarkConfig:
     steps: int = 100
     root: int = 0
     input_path: Path = None
-    remote_kernel: str = "baseline"
+    remote_kernel: str | None = None
 
     def __post_init__(self):
         if self.sizes is None and self.input_path is None:
             object.__setattr__(self, "sizes", DEFAULT_SIZES)
+        if self.remote_kernel is None:
+            object.__setattr__(self, "remote_kernel", resolve_remote_kernel(None))
 
     def validated(self, process_count):
-        validate_remote_kernel(self.remote_kernel)
+        resolve_remote_kernel(self.remote_kernel)
         sizes = () if self.sizes is None else self.sizes
         if (self.sizes is not None and not sizes) or any(
             isinstance(size, bool) or not isinstance(size, int) or size <= 0
@@ -571,8 +573,8 @@ def _parse_args(argv=None):
     parser.add_argument("--steps", type=int, default=100)
     parser.add_argument("--root", type=int, default=0)
     parser.add_argument("--sequential-csv")
-    parser.add_argument("--remote-kernel", choices=REMOTE_KERNELS, default="baseline",
-                        help="Kernel remoto del plan MPI (por defecto: baseline).")
+    parser.add_argument("--remote-kernel", choices=REMOTE_KERNELS,
+                        help="Kernel remoto (por defecto: precomputed con tree).")
     parser.add_argument("--raw-output", required=True)
     parser.add_argument("--summary-output", required=True)
     args = parser.parse_args(argv)

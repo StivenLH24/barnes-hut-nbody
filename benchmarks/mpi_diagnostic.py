@@ -27,7 +27,7 @@ from benchmarks.mpi_runner import _sync_error
 from benchmarks.physical_validation import _particle_rows
 from benchmarks.runner import generate_particles
 from mpi.accelerations import compute_local_accelerations
-from mpi.remote_octree import REMOTE_KERNELS, validate_remote_kernel
+from mpi.remote_octree import REMOTE_KERNELS, resolve_remote_kernel
 from mpi.diagnostics import MPIDiagnostics
 from mpi.octree import LocalOctree
 from mpi.partition import distribute_particles
@@ -176,7 +176,7 @@ def _validate_result(comm, local_indices, accelerations, global_count, root):
 
 def run_diagnostic_trial(comm, state, particle_count, theta=0.5,
                          gravitational_constant=1.0, epsilon=0.01, root=0,
-                         remote_method="tree", *, remote_kernel="baseline"):
+                         remote_method="tree", *, remote_kernel=None):
     """Ejecuta una repetición; ``state`` solo se requiere en el rango raíz.
 
     El retorno es local y contiene tiempos de fase, contadores y tiempo total
@@ -245,7 +245,7 @@ def run_diagnostic(comm, particle_count=None, repetitions=5, warmups=1,
                    raw_output="benchmarks/results/mpi_diagnostic_raw.csv",
                    summary_output="benchmarks/results/mpi_diagnostic_summary.csv",
                    root=0, remote_method="tree", *, input_path=None,
-                   remote_kernel="baseline"):
+                   remote_kernel=None):
     process_count = comm.Get_size()
     rank = comm.Get_rank()
     error = None
@@ -256,7 +256,7 @@ def run_diagnostic(comm, particle_count=None, repetitions=5, warmups=1,
             raise ValueError("root debe ser un rango MPI válido.")
         if remote_method not in ("tree", "flat"):
             raise ValueError("remote_method debe ser 'tree' o 'flat'.")
-        validate_remote_kernel(remote_kernel, remote_method)
+        remote_kernel = resolve_remote_kernel(remote_kernel, remote_method)
     except (TypeError, ValueError) as caught:
         error = caught
     _sync_error(comm, error, "configuración diagnóstica")
@@ -395,8 +395,8 @@ def _parse_args(argv=None):
     parser.add_argument("--G", type=float, default=1.0)
     parser.add_argument("--root", type=int, default=0)
     parser.add_argument("--remote-method", choices=("tree", "flat"), default="tree")
-    parser.add_argument("--remote-kernel", choices=REMOTE_KERNELS, default="baseline",
-                        help="Kernel remoto del plan MPI (por defecto: baseline).")
+    parser.add_argument("--remote-kernel", choices=REMOTE_KERNELS,
+                        help="Kernel remoto (por defecto: precomputed con tree, baseline con flat).")
     parser.add_argument("--raw-output", default="benchmarks/results/mpi_diagnostic_raw.csv")
     parser.add_argument("--summary-output", default="benchmarks/results/mpi_diagnostic_summary.csv")
     return parser.parse_args(argv)

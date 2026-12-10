@@ -108,17 +108,44 @@ class MPIRemoteKernelTests(unittest.TestCase):
                                           G=1.3, epsilon=0.01, **selector)
                         return result, records, plans, metrics, final
 
-                    original = run()
+                    with patch.object(accelerations, "prepare_log_prefactors",
+                                      wraps=accelerations.prepare_log_prefactors) as prepare:
+                        default = run()
+                    self.assertGreater(prepare.call_count, 0)
                     baseline = run(remote_kernel="baseline")
                     experimental = run(remote_kernel="precomputed")
-                    self.assertEqual(original, baseline)
+                    self.assertEqual(default, experimental)
                     self.assertEqual(baseline, experimental)
-                    self.assertEqual(_bits(baseline[0].accelerations),
-                                     _bits(experimental[0].accelerations))
-                    self.assertEqual(_bits(baseline[-1].positions), _bits(experimental[-1].positions))
-                    self.assertEqual(_bits(baseline[-1].velocities), _bits(experimental[-1].velocities))
+                    for result in (default, baseline):
+                        self.assertEqual(_bits(result[0].accelerations),
+                                         _bits(experimental[0].accelerations))
+                        self.assertEqual(_bits(result[-1].positions),
+                                         _bits(experimental[-1].positions))
+                        self.assertEqual(_bits(result[-1].velocities),
+                                         _bits(experimental[-1].velocities))
                     if comm.size == 2:
                         self.assertGreater(experimental[3]["remote_force_evaluations"], 0)
+
+    def test_other_remote_methods_keep_baseline_and_reject_precomputed(self):
+        comm = MPI.COMM_WORLD
+        state = (generate_distribution("asymmetric", 4, 1729)
+                 if comm.rank == 0 else (None, None, None))
+        tree = LocalOctree(distribute_particles(comm, *state))
+        for method in ("flat", "tree_reference"):
+            with self.subTest(method=method):
+                with patch.object(accelerations, "prepare_log_prefactors") as prepare:
+                    default = accelerations.compute_local_accelerations(
+                        comm, tree, 0.5, remote_method=method,
+                    )
+                prepare.assert_not_called()
+                baseline = accelerations.compute_local_accelerations(
+                    comm, tree, 0.5, remote_method=method, remote_kernel="baseline",
+                )
+                self.assertEqual(default, baseline)
+                with self.assertRaisesRegex(ValueError, "requiere remote_method='tree'"):
+                    accelerations.compute_local_accelerations(
+                        comm, tree, 0.5, remote_method=method, remote_kernel="precomputed",
+                    )
 
     def test_cli_records_selected_kernel_in_both_csvs(self):
         comm = MPI.COMM_WORLD
@@ -127,17 +154,20 @@ class MPIRemoteKernelTests(unittest.TestCase):
             self.addCleanup(temporary.cleanup)
             write_distribution(Path(temporary.name) / "input.txt", "asymmetric", 4, 1729)
         directory = Path(comm.bcast(temporary.name if comm.rank == 0 else None))
-        for module, options in (
-            (mpi_runner, ["--sizes", "4", "--steps", "2"]),
-            (mpi_diagnostic, ["--particles", "4"]),
-            (mpi_leapfrog_diagnostic, ["--particles", "4", "--steps", "2"]),
+        for module, options, method in (
+            (mpi_runner, ["--sizes", "4", "--steps", "2"], "tree"),
+            (mpi_diagnostic, ["--particles", "4"], "tree"),
+            (mpi_diagnostic, ["--particles", "4", "--remote-method", "flat"], "flat"),
+            (mpi_leapfrog_diagnostic, ["--particles", "4", "--steps", "2"], "tree"),
         ):
-            for kernel in ("baseline", "precomputed"):
-                with self.subTest(module=module.__name__, kernel=kernel):
-                    stem = f"{module.__name__}-{kernel}"
+            selectors = (None, "baseline", "precomputed") if method == "tree" else (None, "baseline")
+            for selector in selectors:
+                with self.subTest(module=module.__name__, method=method, selector=selector):
+                    kernel = selector or ("precomputed" if method == "tree" else "baseline")
+                    stem = f"{module.__name__}-{method}-{selector}"
                     raw = directory / f"{stem}.raw.csv"
                     summary = directory / f"{stem}.summary.csv"
-                    selection = [] if kernel == "baseline" else ["--remote-kernel", kernel]
+                    selection = [] if selector is None else ["--remote-kernel", selector]
                     module.main([*options, *selection, "--input", str(directory / "input.txt"),
                                  "--warmups", "0", "--repetitions", "1",
                                  "--raw-output", str(raw), "--summary-output", str(summary)])

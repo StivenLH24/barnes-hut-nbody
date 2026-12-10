@@ -117,3 +117,64 @@ Dos hilos efectivos en las 144 evaluaciones de la campaña. Cada evaluación cub
 4. **Conservar `static` como referencia y repetir `guided` como candidato OpenMP.** La mejora observada merece una prueba alternando el orden de las políticas, con ejecuciones repetidas y una segunda serie sin diagnóstico. El balance actual no justifica cambiar el tamaño de chunk ni instrumentar las tareas individuales del árbol.
 
 Es un piloto de un tamaño, una semilla, dos pasos y hasta dos trabajadores en un equipo. MPI instrumentado tiene una sola repetición por configuración. Las campañas no ofrecen contadores de caché, ancho de banda, divergencia ni esperas de barrera OpenMP. Tampoco aíslan el coste de instrumentación con pares controlados de corridas. Las comparaciones entre tiempos globales e instrumentados sirven para orientar nuevas mediciones, y las conclusiones de escalabilidad quedan pendientes.
+
+## Kernel remoto MPI: comparación A/B y adopción
+
+La campaña `mpi_kernel_ab.glbnqs25` se verificó a partir de sus 208 CSV
+nativos y del registro `measurements.csv`. Las cuatro entradas
+reutilizadas tienen N=1024 y conservan los SHA-256 del piloto. El commit
+medido fue `5ed50dcd3aa873017b50c3f3a5339ef62a798b57`, con el diff de
+código medido vacío, Python 3.13.18, mpi4py 4.1.2 y Open MPI 5.0.11 en
+macOS arm64. Cada lanzamiento usó dos pasos, una repetición, cero
+warmups, `G=1`, `theta=0.5`, `epsilon=0.01`, `dt=0.00125`,
+partición `count` y método remoto `tree`.
+
+### A · Integración global sin instrumentación
+
+Las 80 integraciones se agruparon en cinco pares por distribución y P,
+con orden AB, BA, AB, BA, AB. A identifica `baseline` y B identifica
+`precomputed`. Para cada lanzamiento se verificó que
+`median_max_seconds` coincide con el tiempo máximo entre ranks de su
+única repetición. La tabla muestra la mediana de los cinco lanzamientos
+por kernel. La reducción es `100 × (1 − mediana_precomputed / mediana_baseline)`.
+Un valor negativo indica un aumento de tiempo.
+
+| Distribución | P1 baseline (s) | P1 precomputed (s) | Reducción P1 | P2 baseline (s) | P2 precomputed (s) | Reducción P2 | Pares favorables P2 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| uniform | 2.612150 | 2.623124 | −0.42% | 3.532562 | 2.988255 | 15.41% | 5/5 |
+| colliding_clusters | 2.806468 | 2.865025 | −2.09% | 3.249609 | 2.830930 | 12.88% | 5/5 |
+| concentrated | 3.212037 | 3.214778 | −0.09% | 3.556811 | 3.147733 | 11.50% | 5/5 |
+| asymmetric | 2.965480 | 2.966394 | −0.03% | 3.290952 | 2.849174 | 13.42% | 5/5 |
+
+Los 20 pares P2 favorecieron a `precomputed`. En P1, sin fuentes
+remotas, el mayor aumento entre medianas fue 2.09%. Las reducciones de
+la tabla comparan kernels a igual P.
+
+### B · Evaluación remota instrumentada en P2
+
+Las 24 integraciones instrumentadas se agruparon en tres pares por
+distribución con orden AB, BA, AB. Se verificaron 72 evaluaciones de
+fuerzas (paso inicial y dos pasos KDK) y 144 filas por rank y evaluación.
+Los contadores remotos, los registros y bytes LET y la atribución por
+propietario coincidieron en los 12 pares al comparar cada rank y paso.
+
+Para cada lanzamiento se promedian las tres medias entre ranks de la
+fase `remote_interaction_evaluation`. La tabla toma la mediana de esos
+tres lanzamientos por kernel, con la misma fórmula de reducción de A.
+La preparación del plan usa la misma agregación.
+
+| Distribución | Evaluación baseline (ms) | Evaluación precomputed (ms) | Reducción evaluación | Preparación baseline (ms) | Preparación precomputed (ms) |
+|---|---:|---:|---:|---:|---:|
+| uniform | 816.298 | 581.400 | 28.78% | 0.906 | 0.824 |
+| colliding_clusters | 913.527 | 748.064 | 18.11% | 1.327 | 1.034 |
+| concentrated | 808.778 | 627.960 | 22.36% | 0.837 | 0.890 |
+| asymmetric | 823.153 | 691.040 | 16.05% | 0.913 | 0.943 |
+
+La reducción global en las cuatro distribuciones P2, la regresión
+máxima de 2.09% en P1 y la igualdad de contadores satisfacen los criterios
+de adopción. `precomputed` pasa a ser el valor predeterminado para
+`tree`. `baseline` sigue disponible y se utiliza por defecto con
+`flat` y `tree_reference`. La mejora está validada para N=1024 y P=2,
+con estas entradas y este entorno. La escalabilidad con N o P mayores
+queda pendiente. Los comandos de reproducción están en
+[Comandos MPI](benchmarks.md#comparación-ab-del-kernel-remoto-mpi).

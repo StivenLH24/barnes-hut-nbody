@@ -431,11 +431,16 @@ con sus contadores. Los tiempos instrumentados de B corresponden a un
 experimento separado del tiempo global de A.
 
 Los tres ejecutores MPI aceptan `--remote-kernel baseline|precomputed`.
-Omitir la opción selecciona `baseline`. Los CSV raw y summary añaden
-`remote_kernel` como última columna. En el diagnóstico de aceleraciones,
-`precomputed` requiere `--remote-method tree`.
+Con `tree`, omitir la opción selecciona `precomputed`. El método `flat`
+del diagnóstico de aceleraciones y `tree_reference` de la API MPI usan
+`baseline` por defecto y rechazan la selección explícita de `precomputed`.
+`--remote-kernel baseline` mantiene disponible la ruta original con
+`tree`. La última columna de los CSV raw y summary, `remote_kernel`,
+registra el kernel efectivo. La [campaña A/B](adversarial_performance.md#kernel-remoto-mpi-comparación-ab-y-adopción)
+validó la mejora en N=1024 y P=2. La escalabilidad con tamaños mayores
+queda pendiente.
 
-La ruta experimental calcula `log(G)` una vez por evaluación de fuerzas y
+La ruta `precomputed` calcula `log(G)` una vez por evaluación de fuerzas y
 `log(G) + log(masa)` una vez por entrada positiva del plan remoto. Conserva
 un término por entrada hasta terminar la evaluación. `log(float_max)` se
 calcula al cargar el módulo y `3 * log(distancia suavizada)` una vez por

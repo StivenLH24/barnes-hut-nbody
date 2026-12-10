@@ -25,11 +25,15 @@ REMOTE_KERNELS = ("baseline", "precomputed")
 _LOG_FLOAT_MAX = math.log(sys.float_info.max)
 
 
-def validate_remote_kernel(remote_kernel, remote_method="tree"):
+def resolve_remote_kernel(remote_kernel, remote_method="tree"):
+    """Resuelve el kernel efectivo y valida su compatibilidad con el método."""
+    if remote_kernel is None:
+        return "precomputed" if remote_method == "tree" else "baseline"
     if remote_kernel not in REMOTE_KERNELS:
         raise ValueError("remote_kernel debe ser 'baseline' o 'precomputed'.")
     if remote_kernel == "precomputed" and remote_method != "tree":
         raise ValueError("remote_kernel='precomputed' requiere remote_method='tree'.")
+    return remote_kernel
 
 
 def _source_components_precomputed(target_position, source_position, source_mass,

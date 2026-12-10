@@ -25,7 +25,7 @@ from pathlib import Path
 from mpi4py import MPI
 
 from benchmarks.mpi_diagnostic import INPUT_FIELDS, _collective_args, _diagnostic_input
-from mpi.remote_octree import REMOTE_KERNELS, validate_remote_kernel
+from mpi.remote_octree import REMOTE_KERNELS, resolve_remote_kernel
 from benchmarks.mpi_runner import _hardware_metadata, _sync_error
 from mpi.diagnostics import MPIDiagnostics
 from mpi.leapfrog import (
@@ -257,9 +257,9 @@ def build_csv_rows(step_records_by_rank, *, particle_count, process_count,
         "N": particle_count,
         "processes": process_count,
         "repetition": repetition,
-        "remote_kernel": "baseline",
         **parameters,
         **metadata,
+        "remote_kernel": resolve_remote_kernel(parameters.get("remote_kernel")),
     }
     raw = []
     for record in sorted(flattened, key=lambda item: (item["step"], item["rank"])):
@@ -423,7 +423,7 @@ def run_diagnostic_trial(comm, state, particle_count, *, dt, theta, G, epsilon,
                          partition_mode="count",
                          max_aabb_volume_ratio=_DEFAULT_MAX_AABB_VOLUME_RATIO,
                          max_aabb_aspect_ratio=_DEFAULT_MAX_AABB_ASPECT_RATIO,
-                         remote_kernel="baseline"):
+                         remote_kernel=None):
     diagnostics = MPIDiagnostics(morton_cost_config=morton_cost_config)
     local_block = integrate(
         comm,
@@ -459,11 +459,11 @@ def run_diagnostic(comm, *, particle_count=None, seed=None, theta=0.5,
                    morton_interval_bits=None, morton_samples_per_interval=8,
                    raw_output="benchmarks/results/mpi_leapfrog_diag_raw.csv",
                    summary_output="benchmarks/results/mpi_leapfrog_diag_summary.csv",
-                   input_path=None, remote_kernel="baseline"):
+                   input_path=None, remote_kernel=None):
     rank, process_count = comm.Get_rank(), comm.Get_size()
     local_error = None
     try:
-        validate_remote_kernel(remote_kernel)
+        remote_kernel = resolve_remote_kernel(remote_kernel)
         if (particle_count is not None and particle_count <= 0) or repetitions <= 0 or warmups < 0 or steps < 0:
             raise ValueError("N/repeticiones deben ser positivos; warmups y steps no negativos.")
         if not 0 <= root < process_count:
@@ -566,8 +566,8 @@ def _parse_args(argv=None):
     parser.add_argument("--morton-interval-bits", type=int, default=None,
                         help="Activa estimación por 2**bits intervalos Morton (0..12).")
     parser.add_argument("--morton-samples-per-interval", type=int, default=8)
-    parser.add_argument("--remote-kernel", choices=REMOTE_KERNELS, default="baseline",
-                        help="Kernel remoto del plan MPI (por defecto: baseline).")
+    parser.add_argument("--remote-kernel", choices=REMOTE_KERNELS,
+                        help="Kernel remoto (por defecto: precomputed con tree).")
     parser.add_argument("--raw-output", required=True)
     parser.add_argument("--summary-output", required=True)
     return parser.parse_args(argv)

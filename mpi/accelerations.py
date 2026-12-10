@@ -26,7 +26,7 @@ from mpi.remote_octree import (
     RemoteOctreeNode,
     RemoteTraversalStats,
     prepare_log_prefactors,
-    validate_remote_kernel,
+    resolve_remote_kernel,
 )
 from python.sequential.barnes_hut import (
     _leaf_particle_indices,
@@ -239,7 +239,7 @@ def _evaluate_target(tree, local_index, target_global_id, target_position, remot
 
 def compute_local_accelerations(comm, tree, theta, G=1.0, epsilon=0.01,
                                 diagnostics=None, remote_method="tree",
-                                morton_cost_config=None, *, remote_kernel="baseline"):
+                                morton_cost_config=None, *, remote_kernel=None):
     """Calcula fuerzas Barnes-Hut de los objetivos locales y devuelve sus IDs.
 
     Los árboles de los demás rangos no se recopilan. Cada rango construye para
@@ -267,7 +267,7 @@ def compute_local_accelerations(comm, tree, theta, G=1.0, epsilon=0.01,
         )
         if remote_method not in ("tree", "tree_reference", "flat"):
             raise ValueError("remote_method debe ser 'tree', 'tree_reference' o 'flat'.")
-        validate_remote_kernel(remote_kernel, remote_method)
+        remote_kernel = resolve_remote_kernel(remote_kernel, remote_method)
         diagnostic_cost_config = getattr(diagnostics, "morton_cost_config", None)
         if morton_cost_config is None:
             morton_cost_config = diagnostic_cost_config
