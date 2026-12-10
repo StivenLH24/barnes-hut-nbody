@@ -384,6 +384,52 @@ saltos LF, igual que en la validación física. Los archivos externos dejan
 
 ### Comparación A/B del kernel remoto MPI
 
+El ejecutor `benchmarks/run_mpi_kernel_ab.sh` prepara ambas campañas desde la
+raíz del repositorio. Usa Bash 3.2 o posterior, Python con `mpi4py` y un
+lanzador compatible con esa instalación. `MPI_PYTHON` y `MPIEXEC` aceptan
+rutas a ejecutables y usan `python3` y `mpirun` por defecto.
+
+```bash
+export MPI_PYTHON=./.venv/bin/python   # Ajustar a un Python con mpi4py
+export MPIEXEC=mpirun
+bash benchmarks/run_mpi_kernel_ab.sh --smoke  # N=16 y un par por configuración
+bash benchmarks/run_mpi_kernel_ab.sh          # Campaña completa, N=1024
+```
+
+La campaña completa copia las cuatro entradas de `pilot.worPy6SC/inputs/`
+y comprueba sus SHA-256 contra el manifiesto del piloto antes de medir. El
+smoke genera entradas independientes con semilla 1729. Cada lanzamiento
+usa una repetición, cero warmups, dos pasos, `G=1`, `theta=0.5`,
+`epsilon=0.01`, `dt=0.00125`, partición `count` y método remoto `tree`.
+
+| Campaña | Ranks | Pares por distribución y cantidad de ranks | Integraciones completas | Integraciones smoke |
+|---|---|---|---:|---:|
+| A · rendimiento global | 1 y 2 | AB, BA, AB, BA, AB | 80 | 16 |
+| B · diagnóstico Leapfrog | 2 | AB, BA, AB | 24 | 8 |
+
+A representa `baseline` y B representa `precomputed` en la columna de orden
+de cada par. Cada diagnóstico registra tres evaluaciones de fuerzas, incluida
+la fuerza inicial, para un total de 72 en la campaña completa y 24 en el smoke.
+Cada evaluación contiene una fila raw por rank.
+
+Cada lanzamiento conserva los CSV nativos bajo `A-global/` o
+`B-instrumented/`. `measurements.csv` enlaza ambos CSV con su par, posición
+real de ejecución y SHA-256 de entrada. El directorio
+`benchmarks/results/adversarial_performance/mpi_kernel_ab.XXXXXXXX/`
+incluye también los comandos, log, entradas, hashes, entorno, estado de Git
+y el diff del código MPI y sus dependencias relevantes respecto a HEAD.
+El ejecutor verifica cobertura, parámetros, tiempos y concordancia de los
+contadores remotos y por propietario por rank y paso. Si falla, conserva
+los archivos parciales y el log. Si completa las comprobaciones, publica
+`verification.json` y un ZIP con comprobación de integridad.
+
+Para A, compara `median_max_seconds` dentro de cada par de igual
+distribución y cantidad de ranks. Ese campo es el máximo entre ranks de
+la única repetición. P=1 mide el comportamiento sin fuentes de otros ranks.
+Para B, analiza los tiempos de preparación y evaluación remota por paso
+con sus contadores. Los tiempos instrumentados de B corresponden a un
+experimento separado del tiempo global de A.
+
 Los tres ejecutores MPI aceptan `--remote-kernel baseline|precomputed`.
 Omitir la opción selecciona `baseline`. Los CSV raw y summary añaden
 `remote_kernel` como última columna. En el diagnóstico de aceleraciones,
