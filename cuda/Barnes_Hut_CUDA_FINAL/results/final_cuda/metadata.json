@@ -1,0 +1,17 @@
+{
+  "executable": "./bin/simulation_production_v1",
+  "executable_sha256": "61859a3e8e98b475edfac7b0dabe4aed804cd0e0998f7d0318bdf1a850156719",
+  "architecture": "sm_89",
+  "precision": "FP64",
+  "steps": 100,
+  "repetitions": 3,
+  "block_size": 32,
+  "theta": 0.5,
+  "dt": 0.0025,
+  "epsilon": 0.01,
+  "G": 1.0,
+  "seed": 1729,
+  "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+  "gpu": "Thu Dec 10 02:04:53 2026       \n+-----------------------------------------------------------------------------------------+\n| NVIDIA-SMI 580.82.07              Driver Version: 580.82.07      CUDA Version: 13.0     |\n+-----------------------------------------+------------------------+----------------------+\n| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |\n| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |\n|                                         |                        |               MIG M. |\n|=========================================+========================+======================|\n|   0  NVIDIA L4                      Off |   00000000:00:03.0 Off |                    0 |\n| N/A   41C    P8             17W /   72W |       0MiB /  23034MiB |      0%      Default |\n|                                         |                        |                  N/A |\n+-----------------------------------------+------------------------+----------------------+\n\n+-----------------------------------------------------------------------------------------+\n| Processes:                                                                              |\n|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |\n|        ID   ID                                                               Usage      |\n|=========================================================================================|\n|  No running processes found                                                             |\n+-----------------------------------------------------------------------------------------+\n",
+  "compiler": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2025 NVIDIA Corporation\nBuilt on Wed_Aug_20_01:58:59_PM_PDT_2025\nCuda compilation tools, release 13.0, V13.0.88\nBuild cuda_13.0.r13.0/compiler.36424714_0\n"
+}

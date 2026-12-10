@@ -1,0 +1,9 @@
+executable,block,case,tool,returncode
+./bin/simulation_production,128,uniform,memcheck,0
+./bin/simulation_production,128,uniform,racecheck,0
+./bin/simulation_production,128,deep_tree,memcheck,0
+./bin/simulation_production,128,deep_tree,racecheck,0
+./bin/simulation_production,32,uniform,memcheck,0
+./bin/simulation_production,32,uniform,racecheck,0
+./bin/simulation_production,32,deep_tree,memcheck,0
+./bin/simulation_production,32,deep_tree,racecheck,0

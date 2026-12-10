@@ -1,0 +1,11 @@
+case,theta,position_error,velocity_error,mass_ok,passed
+Partícula única,0.0,0.0,0.0,True,True
+Partícula única,0.5,0.0,0.0,True,True
+Posiciones idénticas,0.0,0.0,0.0,True,True
+Posiciones idénticas,0.5,0.0,0.0,True,True
+Cúmulo concentrado,0.0,0.0,0.0,True,True
+Cúmulo concentrado,0.5,0.0,0.0,True,True
+Dos cúmulos,0.0,0.0,0.0,True,True
+Dos cúmulos,0.5,0.0,0.0,True,True
+Distribución uniforme,0.0,0.0,0.0,True,True
+Distribución uniforme,0.5,0.0,0.0,True,True

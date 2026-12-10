@@ -1,0 +1,11 @@
+case,theta,position_error,velocity_error,evaluations_equal,masses_equal,maximum_depth,maximum_stack,passed
+Partícula única,0.0,0.0,0.0,True,True,0.0,0.0,True
+Partícula única,0.5,0.0,0.0,True,True,0.0,0.0,True
+Posiciones idénticas,0.0,0.0,0.0,True,True,21.0,0.0,True
+Posiciones idénticas,0.5,0.0,0.0,True,True,21.0,0.0,True
+Cúmulo concentrado,0.0,0.0,0.0,True,True,9.0,0.0,True
+Cúmulo concentrado,0.5,0.0,0.0,True,True,8.0,0.0,True
+Dos cúmulos,0.0,0.0,0.0,True,True,13.0,0.0,True
+Dos cúmulos,0.5,0.0,0.0,True,True,13.0,0.0,True
+Distribución uniforme,0.0,0.0,0.0,True,True,5.0,0.0,True
+Distribución uniforme,0.5,0.0,0.0,True,True,5.0,0.0,True

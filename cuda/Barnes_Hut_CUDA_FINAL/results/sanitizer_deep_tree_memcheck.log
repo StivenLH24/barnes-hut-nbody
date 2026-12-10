@@ -1,0 +1,21 @@
+========= COMPUTE-SANITIZER
+Particles: 32
+Steps: 5
+Theta: 0.5
+Dt: 0.0025
+Threads per block: 128
+Force calls: 6
+Maximum nodes: 22
+Maximum depth: 21
+Maximum stack: 0
+Force evaluations: 5952
+Bounds ms: 0.00401
+Sorting ms: 11.3106238842
+Tree build ms: 0.018752
+Traversal ms: 4.59270405769
+Integration ms: 1.62950400263
+Transfers ms: 1.890187
+Diagnostics ms: 0.270494
+Total ms: 27.191888
+========= ERROR SUMMARY: 0 errors
+

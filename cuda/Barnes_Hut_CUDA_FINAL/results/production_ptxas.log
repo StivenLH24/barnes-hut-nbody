@@ -1,0 +1,127 @@
+src/simulation_production.cu(579): warning #177-D: variable "total_evaluations" was declared but never referenced
+          uint64_t total_evaluations = 0;
+                   ^
+
+Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+
+ptxas info    : 45 bytes gmem, 360 bytes cmem[4]
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail10radix_sort29DeviceRadixSortOnesweepKernelINS1_5radix10policy_hubImmyE10Policy1000ELNS0_9SortOrderE0EmmyiiNS1_21identity_decomposer_tEEEvPT5_SB_PT3_PKSC_PT1_PKSG_PT2_PKSK_T4_iiT6_' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail10radix_sort29DeviceRadixSortOnesweepKernelINS1_5radix10policy_hubImmyE10Policy1000ELNS0_9SortOrderE0EmmyiiNS1_21identity_decomposer_tEEEvPT5_SB_PT3_PKSC_PT1_PKSG_PT2_PKSK_T4_iiT6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 55 registers, used 1 barriers, 32768 bytes smem, 429 bytes cmem[0]
+ptxas info    : Compile time = 160.602 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail10radix_sort33DeviceRadixSortExclusiveSumKernelINS1_5radix10policy_hubImmyE10Policy1000EyEEvPT0_' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail10radix_sort33DeviceRadixSortExclusiveSumKernelINS1_5radix10policy_hubImmyE10Policy1000EyEEvPT0_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 27 registers, used 1 barriers, 2336 bytes smem, 360 bytes cmem[0]
+ptxas info    : Compile time = 10.102 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail10radix_sort30DeviceRadixSortHistogramKernelINS1_5radix10policy_hubImmyE10Policy1000ELNS0_9SortOrderE0EmyNS1_21identity_decomposer_tEEEvPT2_PKT1_SA_iiT3_' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail10radix_sort30DeviceRadixSortHistogramKernelINS1_5radix10policy_hubImmyE10Policy1000ELNS0_9SortOrderE0EmyNS1_21identity_decomposer_tEEEvPT2_PKT1_SA_iiT3_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 55 registers, used 1 barriers, 8192 bytes smem, 385 bytes cmem[0]
+ptxas info    : Compile time = 26.650 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail10radix_sort31DeviceRadixSortSingleTileKernelINS1_5radix10policy_hubImmyE10Policy1000ELNS0_9SortOrderE0EmmyNS1_21identity_decomposer_tEEEvPKT1_PSA_PKT2_PSE_T3_iiT4_' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail10radix_sort31DeviceRadixSortSingleTileKernelINS1_5radix10policy_hubImmyE10Policy1000ELNS0_9SortOrderE0EmmyNS1_21identity_decomposer_tEEEvPKT1_PSA_PKT2_PSE_T3_iiT4_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 111 registers, used 1 barriers, 33856 bytes smem, 401 bytes cmem[0]
+ptxas info    : Compile time = 30.455 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail10radix_sort29DeviceRadixSortOnesweepKernelINS1_5radix10policy_hubImN4cuda3std3__45tupleIJ8ParticleiEEEyE10Policy1000ELNS0_9SortOrderE0EmSB_yiiNS1_21identity_decomposer_tEEEvPT5_SH_PT3_PKSI_PT1_PKSM_PT2_PKSQ_T4_iiT6_' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail10radix_sort29DeviceRadixSortOnesweepKernelINS1_5radix10policy_hubImN4cuda3std3__45tupleIJ8ParticleiEEEyE10Policy1000ELNS0_9SortOrderE0EmSB_yiiNS1_21identity_decomposer_tEEEvPT5_SH_PT3_PKSI_PT1_PKSM_PT2_PKSQ_T4_iiT6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 37 registers, used 1 barriers, 26624 bytes smem, 429 bytes cmem[0]
+ptxas info    : Compile time = 43.491 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail10radix_sort33DeviceRadixSortExclusiveSumKernelINS1_5radix10policy_hubImN4cuda3std3__45tupleIJ8ParticleiEEEyE10Policy1000EyEEvPT0_' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail10radix_sort33DeviceRadixSortExclusiveSumKernelINS1_5radix10policy_hubImN4cuda3std3__45tupleIJ8ParticleiEEEyE10Policy1000EyEEvPT0_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 27 registers, used 1 barriers, 2336 bytes smem, 360 bytes cmem[0]
+ptxas info    : Compile time = 9.937 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail10radix_sort30DeviceRadixSortHistogramKernelINS1_5radix10policy_hubImN4cuda3std3__45tupleIJ8ParticleiEEEyE10Policy1000ELNS0_9SortOrderE0EmyNS1_21identity_decomposer_tEEEvPT2_PKT1_SG_iiT3_' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail10radix_sort30DeviceRadixSortHistogramKernelINS1_5radix10policy_hubImN4cuda3std3__45tupleIJ8ParticleiEEEyE10Policy1000ELNS0_9SortOrderE0EmyNS1_21identity_decomposer_tEEEvPT2_PKT1_SG_iiT3_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 55 registers, used 1 barriers, 8192 bytes smem, 385 bytes cmem[0]
+ptxas info    : Compile time = 26.171 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail10radix_sort31DeviceRadixSortSingleTileKernelINS1_5radix10policy_hubImN4cuda3std3__45tupleIJ8ParticleiEEEyE10Policy1000ELNS0_9SortOrderE0EmSB_yNS1_21identity_decomposer_tEEEvPKT1_PSG_PKT2_PSK_T3_iiT4_' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail10radix_sort31DeviceRadixSortSingleTileKernelINS1_5radix10policy_hubImN4cuda3std3__45tupleIJ8ParticleiEEEyE10Policy1000ELNS0_9SortOrderE0EmSB_yNS1_21identity_decomposer_tEEEvPKT1_PSG_PKT2_PSK_T3_iiT4_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 78 registers, used 1 barriers, 33856 bytes smem, 401 bytes cmem[0]
+ptxas info    : Compile time = 19.755 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail9transform16transform_kernelINS2_10policy_hubILb1EN4cuda3std3__45tupleIJN6thrust23THRUST_300001_SM_890_NS6detail15normal_iteratorINSA_7pointerINS8_IJ8ParticleiEEENSA_8cuda_cub3tagENSA_11use_defaultESI_EEEEEEEE10policy1000ElNS7_10__identityENSA_12zip_iteratorINS8_IJNSC_INSA_10device_ptrISE_EEEENSC_INSQ_IiEEEEEEEEEJPSF_EEEvT0_iT1_T2_DpNS2_10kernel_argIT3_EE' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail9transform16transform_kernelINS2_10policy_hubILb1EN4cuda3std3__45tupleIJN6thrust23THRUST_300001_SM_890_NS6detail15normal_iteratorINSA_7pointerINS8_IJ8ParticleiEEENSA_8cuda_cub3tagENSA_11use_defaultESI_EEEEEEEE10policy1000ElNS7_10__identityENSA_12zip_iteratorINS8_IJNSC_INSA_10device_ptrISE_EEEENSC_INSQ_IiEEEEEEEEEJPSF_EEEvT0_iT1_T2_DpNS2_10kernel_argIT3_EE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 36 registers, used 0 barriers, 400 bytes cmem[0]
+ptxas info    : Compile time = 17.471 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail9transform16transform_kernelINS2_10policy_hubILb1EN4cuda3std3__45tupleIJN6thrust23THRUST_300001_SM_890_NS6detail15normal_iteratorINSA_7pointerINS8_IJ8ParticleiEEENSA_8cuda_cub3tagENSA_11use_defaultESI_EEEEEEEE10policy1000EiNS7_10__identityENSA_12zip_iteratorINS8_IJNSC_INSA_10device_ptrISE_EEEENSC_INSQ_IiEEEEEEEEEJPSF_EEEvT0_iT1_T2_DpNS2_10kernel_argIT3_EE' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail9transform16transform_kernelINS2_10policy_hubILb1EN4cuda3std3__45tupleIJN6thrust23THRUST_300001_SM_890_NS6detail15normal_iteratorINSA_7pointerINS8_IJ8ParticleiEEENSA_8cuda_cub3tagENSA_11use_defaultESI_EEEEEEEE10policy1000EiNS7_10__identityENSA_12zip_iteratorINS8_IJNSC_INSA_10device_ptrISE_EEEENSC_INSQ_IiEEEEEEEEEJPSF_EEEvT0_iT1_T2_DpNS2_10kernel_argIT3_EE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 36 registers, used 0 barriers, 400 bytes cmem[0]
+ptxas info    : Compile time = 17.991 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail9transform16transform_kernelINS2_10policy_hubILb1EN4cuda3std3__45tupleIJN6thrust23THRUST_300001_SM_890_NS12zip_iteratorINS8_IJNSA_6detail15normal_iteratorINSA_10device_ptrI8ParticleEEEENSD_INSE_IiEEEEEEEEEEEEE10policy1000ElNS7_10__identityENSA_7pointerINS8_IJSF_iEEENSA_8cuda_cub3tagENSA_11use_defaultESU_EEJSL_EEEvT0_iT1_T2_DpNS2_10kernel_argIT3_EE' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail9transform16transform_kernelINS2_10policy_hubILb1EN4cuda3std3__45tupleIJN6thrust23THRUST_300001_SM_890_NS12zip_iteratorINS8_IJNSA_6detail15normal_iteratorINSA_10device_ptrI8ParticleEEEENSD_INSE_IiEEEEEEEEEEEEE10policy1000ElNS7_10__identityENSA_7pointerINS8_IJSF_iEEENSA_8cuda_cub3tagENSA_11use_defaultESU_EEJSL_EEEvT0_iT1_T2_DpNS2_10kernel_argIT3_EE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers, 392 bytes cmem[0]
+ptxas info    : Compile time = 16.242 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail9transform16transform_kernelINS2_10policy_hubILb1EN4cuda3std3__45tupleIJN6thrust23THRUST_300001_SM_890_NS12zip_iteratorINS8_IJNSA_6detail15normal_iteratorINSA_10device_ptrI8ParticleEEEENSD_INSE_IiEEEEEEEEEEEEE10policy1000EiNS7_10__identityENSA_7pointerINS8_IJSF_iEEENSA_8cuda_cub3tagENSA_11use_defaultESU_EEJSL_EEEvT0_iT1_T2_DpNS2_10kernel_argIT3_EE' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail9transform16transform_kernelINS2_10policy_hubILb1EN4cuda3std3__45tupleIJN6thrust23THRUST_300001_SM_890_NS12zip_iteratorINS8_IJNSA_6detail15normal_iteratorINSA_10device_ptrI8ParticleEEEENSD_INSE_IiEEEEEEEEEEEEE10policy1000EiNS7_10__identityENSA_7pointerINS8_IJSF_iEEENSA_8cuda_cub3tagENSA_11use_defaultESU_EEJSL_EEEvT0_iT1_T2_DpNS2_10kernel_argIT3_EE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers, 392 bytes cmem[0]
+ptxas info    : Compile time = 16.740 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail8for_each13static_kernelINS2_12policy_hub_t12policy_500_tElN6thrust23THRUST_300001_SM_890_NS8cuda_cub10__tabulate7functorINS7_6detail15normal_iteratorINS7_10device_ptrIiEEEENS7_6system6detail7generic6detail22compute_sequence_valueIivEElEEEEvT0_T1_' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail8for_each13static_kernelINS2_12policy_hub_t12policy_500_tElN6thrust23THRUST_300001_SM_890_NS8cuda_cub10__tabulate7functorINS7_6detail15normal_iteratorINS7_10device_ptrIiEEEENS7_6system6detail7generic6detail22compute_sequence_valueIivEElEEEEvT0_T1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 12 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 2.338 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail8for_each13static_kernelINS2_12policy_hub_t12policy_500_tEmN6thrust23THRUST_300001_SM_890_NS8cuda_cub20__uninitialized_fill7functorINS7_10device_ptrI7double3EESC_EEEEvT0_T1_' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail8for_each13static_kernelINS2_12policy_hub_t12policy_500_tEmN6thrust23THRUST_300001_SM_890_NS8cuda_cub20__uninitialized_fill7functorINS7_10device_ptrI7double3EESC_EEEEvT0_T1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 15 registers, used 0 barriers, 392 bytes cmem[0]
+ptxas info    : Compile time = 2.533 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail8for_each13static_kernelINS2_12policy_hub_t12policy_500_tEmN6thrust23THRUST_300001_SM_890_NS8cuda_cub20__uninitialized_fill7functorINS7_10device_ptrI4NodeEESC_EEEEvT0_T1_' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail8for_each13static_kernelINS2_12policy_hub_t12policy_500_tEmN6thrust23THRUST_300001_SM_890_NS8cuda_cub20__uninitialized_fill7functorINS7_10device_ptrI4NodeEESC_EEEEvT0_T1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 26 registers, used 0 barriers, 456 bytes cmem[0]
+ptxas info    : Compile time = 4.815 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail8for_each13static_kernelINS2_12policy_hub_t12policy_500_tEmN6thrust23THRUST_300001_SM_890_NS8cuda_cub20__uninitialized_fill7functorINS7_10device_ptrIiEEiEEEEvT0_T1_' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail8for_each13static_kernelINS2_12policy_hub_t12policy_500_tEmN6thrust23THRUST_300001_SM_890_NS8cuda_cub20__uninitialized_fill7functorINS7_10device_ptrIiEEiEEEEvT0_T1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 10 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 1.885 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail8for_each13static_kernelINS2_12policy_hub_t12policy_500_tEmN6thrust23THRUST_300001_SM_890_NS8cuda_cub20__uninitialized_fill7functorINS7_10device_ptrImEEmEEEEvT0_T1_' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail8for_each13static_kernelINS2_12policy_hub_t12policy_500_tEmN6thrust23THRUST_300001_SM_890_NS8cuda_cub20__uninitialized_fill7functorINS7_10device_ptrImEEmEEEEvT0_T1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 11 registers, used 0 barriers, 376 bytes cmem[0]
+ptxas info    : Compile time = 1.911 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail8for_each13static_kernelINS2_12policy_hub_t12policy_500_tEmN6thrust23THRUST_300001_SM_890_NS8cuda_cub20__uninitialized_fill7functorINS7_10device_ptrI8ParticleEESC_EEEEvT0_T1_' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail8for_each13static_kernelINS2_12policy_hub_t12policy_500_tEmN6thrust23THRUST_300001_SM_890_NS8cuda_cub20__uninitialized_fill7functorINS7_10device_ptrI8ParticleEESC_EEEEvT0_T1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers, 424 bytes cmem[0]
+ptxas info    : Compile time = 3.563 ms
+ptxas info    : Compiling entry function '_ZN3cub17CUB_300001_SM_8906detail11EmptyKernelIvEEvv' for 'sm_89'
+ptxas info    : Function properties for _ZN3cub17CUB_300001_SM_8906detail11EmptyKernelIvEEvv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 4 registers, used 0 barriers, 352 bytes cmem[0]
+ptxas info    : Compile time = 0.485 ms
+ptxas info    : Compiling entry function '_Z10final_kickP8ParticlePK7double3id' for 'sm_89'
+ptxas info    : Function properties for _Z10final_kickP8ParticlePK7double3id
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 0 barriers, 384 bytes cmem[0]
+ptxas info    : Compile time = 1.623 ms
+ptxas info    : Compiling entry function '_Z10kick_driftP8ParticlePK7double3id' for 'sm_89'
+ptxas info    : Function properties for _Z10kick_driftP8ParticlePK7double3id
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 28 registers, used 0 barriers, 384 bytes cmem[0]
+ptxas info    : Compile time = 1.957 ms
+ptxas info    : Compiling entry function '_Z13generate_keysPK8ParticlePmi6Bounds' for 'sm_89'
+ptxas info    : Function properties for _Z13generate_keysPK8ParticlePmi6Bounds
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 29 registers, used 0 barriers, 408 bytes cmem[0]
+ptxas info    : Compile time = 15.447 ms
+ptxas info    : Compiling entry function '_Z21barnes_hut_productionPK8ParticlePK4NodeP7double3Piiiddd' for 'sm_89'
+ptxas info    : Function properties for _Z21barnes_hut_productionPK8ParticlePK4NodeP7double3Piiiddd
+    640 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 44 registers, used 0 barriers, 640 bytes cumulative stack size, 416 bytes cmem[0]
+ptxas info    : Compile time = 42.350 ms
+ptxas info    : Compiling entry function '_Z23barnes_hut_accelerationPK8ParticlePK4NodeP7double3P14TraversalStatsiiddd' for 'sm_89'
+ptxas info    : Function properties for _Z23barnes_hut_accelerationPK8ParticlePK4NodeP7double3P14TraversalStatsiiddd
+    640 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 46 registers, used 0 barriers, 640 bytes cumulative stack size, 416 bytes cmem[0]
+ptxas info    : Compile time = 45.332 ms

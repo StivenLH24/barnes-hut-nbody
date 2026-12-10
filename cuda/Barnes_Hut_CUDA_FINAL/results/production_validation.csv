@@ -1,0 +1,11 @@
+theta,steps,position_error,velocity_error,masses_equal,exact_state_equal,passed
+0.0,0,0.0,0.0,True,True,True
+0.0,1,0.0,0.0,True,True,True
+0.0,10,0.0,0.0,True,True,True
+0.0,100,0.0,0.0,True,True,True
+0.0,400,0.0,0.0,True,True,True
+0.5,0,0.0,0.0,True,True,True
+0.5,1,0.0,0.0,True,True,True
+0.5,10,0.0,0.0,True,True,True
+0.5,100,0.0,0.0,True,True,True
+0.5,400,0.0,0.0,True,True,True
