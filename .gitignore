@@ -219,3 +219,22 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# CUDA delivery archive, compiled executables and regenerated outputs
+/cuda/Barnes_Hut_CUDA_FINAL.zip
+/cuda/Barnes_Hut_CUDA_FINAL/bin/
+/cuda/Barnes_Hut_CUDA_FINAL/data/morton_keys.bin
+/cuda/Barnes_Hut_CUDA_FINAL/data/particle_ids.bin
+/cuda/Barnes_Hut_CUDA_FINAL/data/particles_sorted.bin
+/cuda/Barnes_Hut_CUDA_FINAL/data/octree_nodes.bin
+/cuda/Barnes_Hut_CUDA_FINAL/results/morton_gpu.txt
+/cuda/Barnes_Hut_CUDA_FINAL/results/demo_final.txt
+/cuda/Barnes_Hut_CUDA_FINAL/results/warmup_*_final.txt
+/cuda/Barnes_Hut_CUDA_FINAL/results/pilot_*_final.txt
+/cuda/Barnes_Hut_CUDA_FINAL/results/final_n*_final.txt
+/cuda/Barnes_Hut_CUDA_FINAL/results/final_warmup_final.txt
+/cuda/Barnes_Hut_CUDA_FINAL/results/block_tuning_final.txt
+/cuda/Barnes_Hut_CUDA_FINAL/results/tun*_final.txt
+/cuda/Barnes_Hut_CUDA_FINAL/results/ab_*_final.txt
+!/cuda/Barnes_Hut_CUDA_FINAL/results/sanitizer_*.log
+!/cuda/Barnes_Hut_CUDA_FINAL/results/production_ptxas.log

@@ -1,6 +1,6 @@
 # Barnes-Hut N-Body
 
-Simulación gravitacional N-body tridimensional con Barnes–Hut, suavizado Plummer e integración Leapfrog KDK. El repositorio reúne una referencia secuencial, una variante con `multiprocessing` y una implementación distribuida con MPI.
+Simulación gravitacional N-body tridimensional con Barnes–Hut, suavizado Plummer e integración Leapfrog KDK. El repositorio incluye una referencia secuencial y cuatro implementaciones paralelas con Python multiprocessing, MPI, C/OpenMP y CUDA.
 
 ## Arquitectura
 
@@ -9,7 +9,8 @@ Simulación gravitacional N-body tridimensional con Barnes–Hut, suavizado Plum
 - `mpi/`: distribución y migración espacial Morton, octrees locales, Local Essential Trees (LET), intercambio `Alltoallv`, RemoteOctree y Leapfrog MPI.
 - `benchmarks/`: runners secuenciales, multiprocessing y MPI, además de herramientas de diagnóstico.
 - `tests/`: pruebas unitarias, validación numérica y pruebas MPI pequeñas.
-- `c/` y `cuda/`: directorios reservados; no contienen todavía implementaciones funcionales.
+- `c/`: implementación nativa con construcción paralela del octree y recorrido OpenMP.
+- `cuda/Barnes_Hut_CUDA_FINAL/`: implementación híbrida FP64 con Morton y recorrido CUDA, construcción del octree en CPU y Leapfrog KDK.
 
 ## Estado de las implementaciones
 
@@ -19,10 +20,10 @@ Simulación gravitacional N-body tridimensional con Barnes–Hut, suavizado Plum
 | Python multiprocessing | Implementada con memoria compartida; probada contra la referencia en casos pequeños. |
 | MPI | Partición Morton por conteo (`count`) predeterminada, octrees locales, LET, `Alltoallv`, aceleraciones y Leapfrog KDK disponibles. Las pruebas cubren 1, 2, 4 y 8 rangos en conjuntos pequeños. |
 | MPI ponderado | `weighted` y `weighted_regularized` son modos experimentales; no se ha demostrado una mejora consistente. `count` permanece como modo predeterminado. |
-| C con pthreads/OpenMP | Pendiente; no hay código fuente funcional en `c/`. |
-| CUDA | Pendiente y fuera de esta implementación; `cuda/` solo contiene un placeholder. |
+| C/OpenMP | Implementada y medida con planificación `static` en la campaña definitiva. |
+| CUDA | `simulation_production_v1`, FP64, Morton y bloque de 32 hilos, medido en NVIDIA L4 con CUDA 13.0. |
 
-Los resultados MPI existentes son pilotos y diagnósticos con distintos alcances. No hay que interpretarlos como una campaña completa de rendimiento. La documentación de clasificación está en [docs/benchmarks.md](docs/benchmarks.md).
+La campaña definitiva MPI usa `count`, `tree` y `precomputed`. Las campañas históricas y los diagnósticos se identifican por separado en [la guía de benchmarks](docs/benchmarks.md).
 
 ## Requisitos e instalación
 
@@ -39,6 +40,38 @@ mpirun --version
 ```
 
 En otras plataformas, instala primero una implementación MPI compatible, comprueba que `mpirun` esté en `PATH` y luego instala `mpi4py` en el entorno Python. La instalación no forma parte de las pruebas documentadas aquí.
+
+## Ejecución rápida de los backends
+
+Desde la raíz, con Python y Open MPI configurados para MPI, y GCC con
+OpenMP para compilar el ejecutable nativo:
+
+```bash
+make -C c ../build/bh_benchmark
+out="$(mktemp -d)"
+common=(--input data/demo/initial_conditions.txt --g 1 --theta 0.5
+        --epsilon 0.01 --dt 0.00125 --steps 1 --workers 2)
+for backend in multiprocessing mpi openmp; do
+  python3 -B -m benchmarks.run_cpu --backend "$backend" "${common[@]}" \
+    --output "$out/$backend.csv"
+done
+```
+
+CUDA se compila y ejecuta en Colab con una GPU compatible. Desde la raíz
+del repositorio en Colab:
+
+```bash
+cd cuda/Barnes_Hut_CUDA_FINAL
+mkdir -p bin
+nvcc -O3 -std=c++17 -arch=sm_89 -lineinfo src/simulation_production_v1.cu -o bin/simulation_production_v1
+out="$(mktemp -d)"
+./bin/simulation_production_v1 data/particles_256.txt "$out/demo_final.txt" 1 0.0025 0.5 0.01 1 32
+```
+
+Consulta los [resultados CPU](docs/final_cpu_results.md), los
+[resultados CUDA](docs/final_cuda_results.md) y la
+[validación física CPU](docs/validacion.md) para identificar los protocolos
+y el alcance de las mediciones.
 
 ## Uso de las APIs
 
