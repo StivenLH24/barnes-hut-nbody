@@ -1,0 +1,47 @@
+{
+  "timestamp_utc": "2026-12-10T02:24:49.079983+00:00",
+  "mode": "full",
+  "N": 20000,
+  "seed": 1729,
+  "workers": [
+    1,
+    2,
+    4,
+    8,
+    16
+  ],
+  "repetitions": 3,
+  "parameters": {
+    "G": "1",
+    "theta": "0.5",
+    "epsilon": "0.01",
+    "dt": "0.00125",
+    "steps": "1"
+  },
+  "mpi_partition": "count",
+  "mpi_remote_method": "tree",
+  "mpi_kernel": "precomputed",
+  "mpi_affinity": [
+    "--bind-to",
+    "none",
+    "--report-bindings"
+  ],
+  "mpi_oversubscribe_at": 16,
+  "openmp_environment": [
+    "OMP_THREAD_LIMIT=16",
+    "OMP_PROC_BIND=false"
+  ],
+  "python": "/Users/stivenosorio/Desktop/proyecto concurrentes/barnes-hut-nbody/.venv/bin/python",
+  "python_version": "3.13.18 (main, Oct 25 2026, 18:31:23) [Clang 21.0.0 (clang-2100.3.34.2)]",
+  "mpi_launcher": "/opt/homebrew/bin/mpirun",
+  "mpi_version": "mpirun (Open MPI) 5.0.11\n\nReport bugs to https://www.open-mpi.org/community/help/",
+  "mpi_library": "Open MPI v5.0.11, package: Open MPI brew@Golden-Gate-arm64.local Distribution, ident: 5.0.11, repo rev: v5.0.11rc1, Sep 16, 2026",
+  "mpi4py": "4.1.2",
+  "compiler": "gcc-16 (Homebrew GCC 16.2.0) 16.2.0\nCopyright (C) 2026 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "architecture": "arm64",
+  "logical_cores": 8,
+  "physical_cores": 8,
+  "git_commit": "6245ffd5d9da903a0e39c24f24f1574e51da0821",
+  "git_status": "?? benchmarks/results/adversarial_performance/mpi_balance.YRyux7X5.zip\n?? benchmarks/results/adversarial_performance/mpi_kernel_ab.glbnqs25.zip\n?? benchmarks/results/adversarial_performance/mpi_kernel_ab.vw91mo43.zip\n?? benchmarks/results/adversarial_performance/mpi_kernel_ab.vw91mo43/\n?? benchmarks/results/adversarial_performance/multiprocessing_balance.OCG0J9a3.zip\n?? benchmarks/results/adversarial_performance/openmp_balance.KFKi22o8/\n?? benchmarks/results/adversarial_performance/openmp_balance.UgZyaR5b.zip\n?? benchmarks/results/adversarial_performance/openmp_balance.trLAw4MJ.zip\n?? benchmarks/results/adversarial_performance/openmp_balance.trLAw4MJ/\n?? benchmarks/results/adversarial_performance/pilot.worPy6SC.zip\n?? benchmarks/results/adversarial_performance/smoke.Vj3hmIRR.zip\n?? benchmarks/results/adversarial_performance/smoke.Vj3hmIRR/\n?? benchmarks/results/final_cpu/\n?? benchmarks/results/physical_validation/energy_confirmation_n256.4EMZcZlL/\n?? benchmarks/results/physical_validation/energy_pilot_n256.s77jsGLA/"
+}
