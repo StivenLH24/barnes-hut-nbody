@@ -1,0 +1,28 @@
+{
+  "timestamp_utc": "2026-12-10T01:47:38.850146+00:00",
+  "mode": "full",
+  "N": 1024,
+  "parameters": {
+    "G": "1",
+    "theta": "0.5",
+    "epsilon": "0.01",
+    "dt": "0.00125",
+    "steps": "2"
+  },
+  "partition": "count",
+  "remote_method": "tree",
+  "input_origin": "benchmarks/results/adversarial_performance/pilot.worPy6SC/inputs",
+  "seed": 1729,
+  "python": "/Users/stivenosorio/Desktop/proyecto concurrentes/barnes-hut-nbody/.venv/bin/python",
+  "python_version": "3.13.18 (main, Oct 25 2026, 18:31:23) [Clang 21.0.0 (clang-2100.3.34.2)]",
+  "mpi4py_version": "4.1.2",
+  "mpi_library": "Open MPI v5.0.11, package: Open MPI brew@Golden-Gate-arm64.local Distribution, ident: 5.0.11, repo rev: v5.0.11rc1, Sep 16, 2026\u0000",
+  "mpiexec": "/opt/homebrew/bin/mpirun",
+  "mpiexec_path": "/opt/homebrew/bin/mpirun",
+  "mpiexec_version": "mpirun (Open MPI) 5.0.11\n\nReport bugs to https://www.open-mpi.org/community/help/",
+  "system": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "architecture": "arm64",
+  "logical_cores": 8,
+  "git_commit": "5ed50dcd3aa873017b50c3f3a5339ef62a798b57",
+  "git_status": "?? benchmarks/results/adversarial_performance/mpi_balance.YRyux7X5.zip\n?? benchmarks/results/adversarial_performance/mpi_kernel_ab.glbnqs25/\n?? benchmarks/results/adversarial_performance/mpi_kernel_ab.vw91mo43.zip\n?? benchmarks/results/adversarial_performance/mpi_kernel_ab.vw91mo43/\n?? benchmarks/results/adversarial_performance/multiprocessing_balance.OCG0J9a3.zip\n?? benchmarks/results/adversarial_performance/openmp_balance.KFKi22o8/\n?? benchmarks/results/adversarial_performance/openmp_balance.UgZyaR5b.zip\n?? benchmarks/results/adversarial_performance/openmp_balance.trLAw4MJ.zip\n?? benchmarks/results/adversarial_performance/openmp_balance.trLAw4MJ/\n?? benchmarks/results/adversarial_performance/pilot.worPy6SC.zip\n?? benchmarks/results/adversarial_performance/smoke.Vj3hmIRR.zip\n?? benchmarks/results/adversarial_performance/smoke.Vj3hmIRR/\n?? benchmarks/results/physical_validation/energy_confirmation_n256.4EMZcZlL/\n?? benchmarks/results/physical_validation/energy_pilot_n256.s77jsGLA/"
+}

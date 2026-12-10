@@ -1,0 +1,20 @@
+{
+  "integrations": {
+    "A": 80,
+    "B": 24
+  },
+  "complete_pairs": {
+    "A": 40,
+    "B": 12
+  },
+  "diagnostic_force_evaluations": 72,
+  "diagnostic_rank_rows": 144,
+  "native_csv_files": 208,
+  "diagnostic_pairs_with_equal_remote_counters": 12,
+  "input_hashes_verified": {
+    "uniform": "8259894b8d8df8d2930839e78abbad21c2ec67fd0daa1013d0bc8c15e2250ca9",
+    "colliding_clusters": "9a92f331de89b88e464e5d152ccfc526612192e0a1d4ace6a822b43ae1a405fd",
+    "concentrated": "55ab932fcbb83500ca8f4ac54e6dbf26f461281ac80b95aadc05a389cebedfb7",
+    "asymmetric": "836d5c7b35ae842441b70f8a3ae34a8e57412dcbb107174cca93b42b9d58dd19"
+  }
+}
