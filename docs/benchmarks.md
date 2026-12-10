@@ -242,6 +242,47 @@ runner y carece de una medición independiente del equipo efectivo.
 Interpreta las diferencias de tiempo teniendo en cuenta los alcances de
 cada implementación y el coste fijo de ejecución, especialmente en smoke.
 
+## Balance y planificación OpenMP
+
+Desde la raíz del repositorio, con Bash 3.2 o posterior:
+
+```bash
+bash benchmarks/run_openmp_balance.sh --smoke
+bash benchmarks/run_openmp_balance.sh
+```
+
+El smoke genera cuatro archivos independientes con N=16 y una repetición.
+La campaña completa copia los cuatro archivos de
+`benchmarks/results/adversarial_performance/pilot.worPy6SC/inputs/` y
+comprueba sus SHA-256 contra el manifiesto del piloto. Usa N=1024 y tres
+repeticiones. En ambos modos se compila `bh_benchmark` antes de medir.
+`PYTHON` permite seleccionar el intérprete y `BH_CC` el compilador,
+con valores predeterminados `python3` y `gcc-16`.
+
+Cada distribución se ejecuta con `static`, `dynamic` y `guided` y dos
+hilos solicitados. Se usa `G=1`, `theta=0.5`, `epsilon=0.01`,
+`dt=0.00125` y dos pasos. El ejecutor anuncia cada configuración y se
+detiene ante el primer error. Cada corrida conserva entradas, hashes,
+comandos, entorno, estado de Git, registro de ejecución y los CSV nativos
+en una ruta nueva `benchmarks/results/adversarial_performance/openmp_balance.*`.
+Al completar la verificación se crea un ZIP junto al directorio.
+
+La campaña completa contiene 12 configuraciones, 36 integraciones,
+24 CSV y 144 evaluaciones de fuerzas. Por repetición se comprueban
+`benchmark_initial,0` y `integration,0`, `integration,1`,
+`integration,2`. Cada evaluación cubre N objetivos y tiene una fila por
+hilo efectivo. Con equipos de dos hilos se esperan 288 filas. Si OpenMP
+forma un equipo más pequeño, `verification.json` identifica la evaluación
+afectada y registra su tamaño para interpretar el resultado. El smoke
+espera 12 integraciones, 48 evaluaciones y 96 filas con equipos de dos hilos.
+
+Para estudiar el balance, compara `targets` y `work_seconds` dentro de
+la misma evaluación. `work_seconds` incluye planificación y trabajo del
+hilo hasta que acaba su bucle. Excluye la espera en la unión de la región.
+Los intervalos por hilo se solapan y su suma no representa el tiempo
+global. `integration_seconds` incluye el coste de la instrumentación,
+y `energy_seconds` se mide aparte.
+
 ## Qué se mide
 
 Para aceleraciones, la fila secuencial mide construcción del Octree más recorrido Barnes-Hut; el CSV también separa ambas fases. En multiprocessing, la medición end-to-end suma creación del pool y segmentos compartidos, cálculo (`compute`, que incluye la copia de posiciones/masas, construcción local del árbol por worker y recorrido) y cierre del pool. El CSV informa las medianas de esas fases por separado además del total. Las fases se toman en la misma ejecución de cada repetición. El tiempo de cálculo secuencial es solo recorrido; el paralelo incluye la construcción local de árboles, de modo que el total end-to-end es la comparación principal.

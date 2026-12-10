@@ -1,0 +1,9 @@
+{
+  "configurations": 12,
+  "integrations": 36,
+  "native_csv": 24,
+  "instrumented_evaluations": 144,
+  "thread_rows": 288,
+  "expected_rows_with_two_threads": 288,
+  "reduced_teams": []
+}
