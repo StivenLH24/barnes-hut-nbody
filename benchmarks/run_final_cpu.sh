@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if (( $# > 1 )) || [[ $# -eq 1 && "$1" != --smoke ]]; then
-  printf 'Uso: bash %s [--smoke]\n' "$0" >&2
+if (( $# > 1 )) || [[ $# -eq 1 && "$1" != --smoke && "$1" != --large ]]; then
+  printf 'Uso: bash %s [--smoke | --large]\n' "$0" >&2
   exit 2
 fi
 
@@ -26,14 +26,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 script, mode = sys.argv[1:]
-smoke = mode == "--smoke"
-n, repetitions = (16, 1) if smoke else (20000, 3)
-workers = (1, 2) if smoke else (1, 2, 4, 8, 16)
+mode = mode.removeprefix("--") or "full"
+if mode == "large":
+    n, repetitions = 200000, 1
+    python_workers, mpi_workers, omp_workers = (), (8,), (1, 8)
+    mpi_oversubscribe_at = None
+else:
+    n, repetitions = (16, 1) if mode == "smoke" else (20000, 3)
+    python_workers = mpi_workers = omp_workers = (1, 2) if mode == "smoke" else (1, 2, 4, 8, 16)
+    mpi_oversubscribe_at = mpi_workers[-1]
 mpi = os.environ.get("MPIEXEC") or "mpirun"
 compiler = os.environ.get("BH_CC") or "gcc-16"
 base = Path("benchmarks/results/final_cpu")
 base.mkdir(parents=True, exist_ok=True)
-output = Path(tempfile.mkdtemp(prefix="smoke." if smoke else "campaign.", dir=base))
+output = Path(tempfile.mkdtemp(prefix="campaign." if mode == "full" else f"{mode}.", dir=base))
 source = output / "uniform.txt"
 physics = {"G": "1", "theta": "0.5", "epsilon": "0.01", "dt": "0.00125", "steps": "1"}
 arguments = [item for key, value in physics.items() for item in (f"--{key}", value)]
@@ -92,19 +98,20 @@ def read_rows(name, count_key, seconds_key):
 
 def verify(digest):
     timings = {}
-    rows = read_rows("python.csv", "particle_count", "integration_total_median_seconds")
-    expected = {("sequential", 1), *(("multiprocessing", p) for p in workers)}
-    require(len(rows) == len(expected) and
-            {(r["implementation"], int(r["processes"])) for r in rows} == expected,
-            "Cobertura Python incorrecta")
-    for r in rows:
-        require(r["workload"] == "integration" and int(r["repetitions"]) == repetitions
-                and (r["implementation"] != "multiprocessing" or int(r["block_size"]) == 128),
-                "Carga, repeticiones o bloque Python incorrectos")
-        timings[r["implementation"], int(r["processes"])] = float(r["integration_total_median_seconds"])
+    if python_workers:
+        rows = read_rows("python.csv", "particle_count", "integration_total_median_seconds")
+        expected = {("sequential", 1), *(("multiprocessing", p) for p in python_workers)}
+        require(len(rows) == len(expected) and
+                {(r["implementation"], int(r["processes"])) for r in rows} == expected,
+                "Cobertura Python incorrecta")
+        for r in rows:
+            require(r["workload"] == "integration" and int(r["repetitions"]) == repetitions
+                    and (r["implementation"] != "multiprocessing" or int(r["block_size"]) == 128),
+                    "Carga, repeticiones o bloque Python incorrectos")
+            timings[r["implementation"], int(r["processes"])] = float(r["integration_total_median_seconds"])
 
     expected_reps = set(range(1, repetitions + 1))
-    for p in workers:
+    for p in mpi_workers:
         summary = read_rows(f"mpi-p{p}-summary.csv", "N", "median_max_seconds")
         raw = read_rows(f"mpi-p{p}-raw.csv", "N", "rank_seconds")
         require(len(summary) == 1 and int(summary[0]["repetitions"]) == repetitions
@@ -129,6 +136,7 @@ def verify(digest):
                 f"Mediana MPI incorrecta: P={p}")
         timings["mpi", p] = statistics.median(maxima)
 
+    for p in omp_workers:
         omp = read_rows(f"openmp-p{p}.csv", "N", "integration_seconds")
         require(len(omp) == repetitions and {int(r["repetition"]) for r in omp} == expected_reps
                 and all(r["variant"] == "openmp" and r["schedule"] == "static"
@@ -139,15 +147,16 @@ def verify(digest):
         timings["openmp", p] = statistics.median(float(r["integration_seconds"]) for r in omp)
 
     require(sha256(source) == digest, "La entrada cambió durante la campaña")
-    native_count = 1 + 3 * len(workers)
+    native_count = int(bool(python_workers)) + 2 * len(mpi_workers) + len(omp_workers)
     require(len(list(output.glob("*.csv"))) == native_count, "Cobertura CSV incorrecta")
     with (output / "integration_summary.csv").open("x", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
         writer.writerow(("backend", "workers", "median_integration_seconds",
                          "internal_speedup", "parallel_efficiency"))
         for (backend, p), seconds in sorted(timings.items()):
-            speedup = timings[backend, 1] / seconds
-            writer.writerow((backend, p, seconds, speedup, speedup / p))
+            baseline = timings.get((backend, 1))
+            speedup = baseline / seconds if baseline is not None else None
+            writer.writerow((backend, p, seconds, speedup, speedup / p if speedup is not None else None))
     save_json("verification.json", {
         "configurations": len(timings), "integrations": len(timings) * repetitions,
         "native_csv_count": native_count, "input_sha256": digest,
@@ -171,10 +180,12 @@ def main():
             physical_cores = int(capture("sysctl", "-n", "hw.physicalcpu"))
         save_json("environment.json", {
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-            "mode": "smoke" if smoke else "full", "N": n, "seed": 1729,
-            "workers": workers, "repetitions": repetitions, "parameters": physics,
+            "mode": mode, "N": n, "seed": 1729,
+            "workers": omp_workers,
+            "workers_by_backend": {"multiprocessing": python_workers, "mpi": mpi_workers,
+                                   "openmp": omp_workers}, "repetitions": repetitions, "parameters": physics,
             "mpi_partition": "count", "mpi_remote_method": "tree", "mpi_kernel": "precomputed",
-            "mpi_affinity": mpi_affinity, "mpi_oversubscribe_at": workers[-1],
+            "mpi_affinity": mpi_affinity, "mpi_oversubscribe_at": mpi_oversubscribe_at,
             "openmp_environment": omp_settings, "python": sys.executable,
             "python_version": sys.version, "mpi_launcher": shutil.which(mpi),
             "mpi_version": mpi_version, "mpi_library": mpi_library, "mpi4py": mpi4py.__version__,
@@ -193,20 +204,21 @@ def main():
             "--distribution", "uniform", "--n", str(n), "--seed", "1729", "--output", str(source))
         digest = sha256(source)
         (output / "inputs.sha256").write_text(f"{digest}  {source.name}\n", encoding="ascii")
-        run(log, f"Python secuencial y multiprocessing {workers}",
-            sys.executable, "-B", "-m", "benchmarks.runner", "--workload", "integration",
-            "--sizes", str(n), "--block-size", "128", "--processes", *map(str, workers),
-            *arguments, "--output", str(output / "python.csv"))
+        if python_workers:
+            run(log, f"Python secuencial y multiprocessing {python_workers}",
+                sys.executable, "-B", "-m", "benchmarks.runner", "--workload", "integration",
+                "--sizes", str(n), "--block-size", "128", "--processes", *map(str, python_workers),
+                *arguments, "--output", str(output / "python.csv"))
 
-        for p in workers:
-            oversubscription = ["--oversubscribe"] if p == workers[-1] else []
+        for p in mpi_workers:
+            oversubscription = ["--oversubscribe"] if p == mpi_oversubscribe_at else []
             run(log, f"MPI P={p}", mpi, *mpi_affinity, *oversubscription, "-n", str(p),
                 sys.executable, "-B", "-m", "benchmarks.mpi_runner",
                 "--workload", "integration", "--sizes", str(n), "--warmups", "0",
                 "--remote-kernel", "precomputed", *arguments,
                 "--raw-output", str(output / f"mpi-p{p}-raw.csv"),
                 "--summary-output", str(output / f"mpi-p{p}-summary.csv"))
-        for p in workers:
+        for p in omp_workers:
             run(log, f"OpenMP P={p}", "env", *omp_settings, "./build/bh_benchmark",
                 "--variant", "openmp", "--n", str(n), "--threads", str(p),
                 "--schedule", "static", "--skip-energy", *arguments,

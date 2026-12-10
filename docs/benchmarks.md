@@ -292,6 +292,7 @@ export MPI_PYTHON=python3
 export MPIEXEC=mpirun
 bash benchmarks/run_final_cpu.sh --smoke
 bash benchmarks/run_final_cpu.sh
+bash benchmarks/run_final_cpu.sh --large
 ```
 
 El ejecutor compila `bh_benchmark` con `BH_CC` (por defecto, `gcc-16`) y
@@ -319,6 +320,14 @@ comandos, el log de afinidad, el entorno, el commit, el diff y el
 SHA-256 quedan en un directorio único bajo `benchmarks/results/final_cpu/`.
 Si un comando falla, el ejecutor conserva los resultados parciales.
 El ZIP se genera después de verificar la campaña.
+
+`--large` ejecuta únicamente MPI P=8 y OpenMP P=1 y P=8, con una
+repetición y un paso Leapfrog. Usa los mismos parámetros físicos y una
+entrada uniforme compartida con N=200.000 y semilla 1729. OpenMP conserva
+`static` y `--skip-energy`. Los cuatro CSV nativos y los demás artefactos
+quedan en un directorio `large.*` y su ZIP. El resumen calcula el speedup
+OpenMP respecto a P=1. Las columnas de speedup y eficiencia MPI quedan
+vacías porque este modo solo mide P=8.
 
 ## Qué se mide
 
